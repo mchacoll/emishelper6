@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         مساعد EMIS – تعبئة تلقائية (v8.31.0)
+// @name         مساعد EMIS – تعبئة تلقائية (v8.32.0)
 // @namespace    emis-helper
-// @version      8.31.0
+// @version      8.32.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -316,7 +316,7 @@
     ui.dir = 'rtl';
 
     const head = mk('div', 'display:flex;justify-content:space-between;align-items:center;gap:8px');
-    head.appendChild(mk('b', 'font-size:13.5px;', title + ' v8.31.0'));
+    head.appendChild(mk('b', 'font-size:13.5px;', title + ' v8.32.0'));
     const minBtn = mk('button',
       'background:none;border:0;color:#fff;font-size:22px;' +
       'min-width:32px;min-height:32px;cursor:pointer;padding:0;line-height:1;', '−');
@@ -1824,6 +1824,7 @@
     { key: 'مثيم التمار', mode: 'form' },
     { key: 'التوحيد', mode: 'form' },   // (v8.25) المكان والمدينة من الاستمارة (بغداد)
     { key: 'الوجدان', mode: 'form' },   // (v8.27)
+    { key: 'عطر الورد', mode: 'form' },   // (v8.32) متوسطة عطر الورد للبنات
     { key: '', mode: 'fixed', gov: DEFAULTS.placeChain[1], place: DEFAULTS.place, city: DEFAULTS.city, lang: DEFAULTS.studyLanguage },
   ];
   // (v8.29) قواعد التطبيق + المدارس المعروفة «حسب الاستمارة» إن لم تكن في إعدادات الهاتف (مثلاً نسخة تطبيق قديمة)

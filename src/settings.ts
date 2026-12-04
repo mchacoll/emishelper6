@@ -19,6 +19,7 @@ export type Settings = {
   schools: SchoolRule[];
   onboarded: boolean;
   phoneV1: boolean; // (v8.5) انتقلنا لعرض EMIS بشكل الهاتف مرة واحدة
+  schoolsV4?: boolean; // (v8.32) أُضيفت متوسطة عطر الورد للبنات
   schoolsV3?: boolean; // (v8.27) أُضيفت مدرسة الوجدان
   schoolsV2?: boolean; // (v8.25) أُضيفت مدرسة التوحيد (حسب الاستمارة) مرة واحدة
   theme: 'auto' | 'light' | 'dark'; // (v8.24) المظهر: حسب الهاتف / نهاري / ليلي
@@ -30,6 +31,7 @@ export const DEFAULT_SCHOOLS: SchoolRule[] = [
   { key: 'ميثم التمار', mode: 'form' },
   { key: 'التوحيد', mode: 'form' },
   { key: 'الوجدان', mode: 'form' },
+  { key: 'عطر الورد', mode: 'form' },
   { key: '', mode: 'fixed', gov: 'ديالى', place: 'مركز قضاء خانقين', city: 'خانقين', lang: 'العربية' },
 ];
 

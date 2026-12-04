@@ -190,6 +190,14 @@ function Main() {
           loaded.schoolsV2 = true;
           AsyncStorage.setItem(K_SETTINGS, JSON.stringify(loaded)).catch(() => {});
         }
+        // (v8.32) متوسطة عطر الورد للبنات: حسب الاستمارة — مرة واحدة
+        if (!loaded.schoolsV4) {
+          const list = normalizedSchools(loaded.schools);
+          if (!list.some(r => r.key && r.key.includes('عطر الورد'))) list.splice(list.length - 1, 0, { key: 'عطر الورد', mode: 'form' });
+          loaded.schools = list;
+          loaded.schoolsV4 = true;
+          AsyncStorage.setItem(K_SETTINGS, JSON.stringify(loaded)).catch(() => {});
+        }
         // (v8.27) مدرسة الوجدان: مثل التوحيد — مرة واحدة
         if (!loaded.schoolsV3) {
           const list = normalizedSchools(loaded.schools);
