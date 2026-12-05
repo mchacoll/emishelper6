@@ -1065,6 +1065,18 @@ function Main() {
     });
   };
   const openRoster = () => loadRoster(false);
+  /** (v8.41) زر مستقل: استمارة السادس الابتدائي مباشرة (بدون فتح شاشة الكشوفات) */
+  const directForm6 = () => {
+    toast('جارٍ تجهيز استمارة السادس الابتدائي…');
+    // اسم المدرسة لرأس الاستمارة (من موقع الطلاب إن كان مفتوحاً)
+    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
+    withEmisData({
+      onDone: res => {
+        if (res.error) return void Alert.alert('استمارة السادس الابتدائي', res.error);
+        setTimeout(() => exportForm6(res.rows || []), 600);
+      },
+    });
+  };
   const fontB64 = useRef<{ r: string; b: string; k: string } | null>(null);
   const loadFontsB64 = async () => {
     if (fontB64.current) return fontB64.current;
@@ -1082,12 +1094,12 @@ function Main() {
     return fontB64.current;
   };
   /** (v8.38) استمارة «قائمة تلاميذ السادس الابتدائي المشاركين في الامتحانات العامة» (Word) */
-  const exportForm6 = async () => {
-    const rows = roster.rows || [];
+  const exportForm6 = async (given?: RosterRow[]) => {
+    const rows = given || roster.rows || [];
     if (rows.length && !rows.some(r => 'relText' in r)) {
       // نسخة EMIS قديمة بلا الديانة والجنسية: نقرأها من جديد
       toast('جارٍ تحديث بيانات EMIS للاستمارة… اضغط الزر مرة أخرى بعد انتهاء القراءة');
-      return void loadRoster(true);
+      return void (given ? withEmisData({ force: true, onDone: () => toast('تم تحديث بيانات EMIS — اضغط زر الاستمارة مرة أخرى') }) : loadRoster(true));
     }
     const six = sixthGrade(rows);
     if (!six.length) return void Alert.alert('لا يوجد طلاب', 'لم أجد طلاب الصف السادس الابتدائي في بيانات EMIS لهذه المدرسة.');
@@ -1666,6 +1678,10 @@ function Main() {
           setShowSettings(false);
           openRoster();
         }}
+        onForm6={() => {
+          setShowSettings(false);
+          directForm6();
+        }}
         opsCount={ops.length}
         onShowGuide={() => {
           setShowSettings(false);
@@ -1755,7 +1771,7 @@ function Main() {
         onReload={() => loadRoster(true)}
         onStop={() => emisRef.current?.injectJavaScript('window.__emisRosterStop=true;true;')}
         onExport={exportRoster}
-        onForm6={exportForm6}
+        onForm6={() => exportForm6()}
       />
       <UpdateModal manifest={update} onClose={() => setUpdate(null)} />
       <CompareScreen
