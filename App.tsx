@@ -16,6 +16,8 @@ import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/
 import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/PlaceFixScreen';
 import { rosterDocxBase64 } from './src/docx';
 import { form6DocxBase64, sixthGrade } from './src/form6';
+import { gradeSheetDocxBase64, type SheetKind, sheetGrades } from './src/gradesheets';
+import { SheetPicker, type ToolKey, ToolsScreen } from './src/ToolsScreen';
 import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
 import { type StatRow, StatsScreen, type StatsState, statsToRows } from './src/StatsScreen';
@@ -115,6 +117,9 @@ function Main() {
   const [transfer, setTransfer] = useState<TransferState>({ visible: false, loading: false, list: [] });
   const [moving, setMoving] = useState<number | null>(null);
   const [sharing, setSharing] = useState<number | null>(null);
+  const [showTools, setShowTools] = useState(false);
+  const [sheetPick, setSheetPick] = useState<{ kind: SheetKind; options: { key: string; label: string; count: number }[]; rows: RosterRow[] } | null>(null);
+  const [sheetBusy, setSheetBusy] = useState(false);
   const [roster, setRoster] = useState<RosterState>({ visible: false, running: false });
   const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf' | 'word' | 'form6'>('');
   const rosterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1065,6 +1070,63 @@ function Main() {
     });
   };
   const openRoster = () => loadRoster(false);
+  /* ===================== (v8.43) قوائم الدرجات الرسمية (Word) ===================== */
+  const schoolShort = (s: string) => s.replace(/^\s*(مدرسة|مدرسه)\s+/, '').trim();
+  const classShort = (stage: string, room: string) =>
+    [stage.replace(/\s*(ال)?ابتدائي(ة|ه)?/g, '').replace(/\s+/g, ' ').trim(), room].filter(Boolean).join(' ');
+  const startSheet = (kind: SheetKind) => {
+    toast('جارٍ تجهيز القائمة…');
+    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
+    withEmisData({
+      onDone: res => {
+        if (res.error) return void Alert.alert(kind === '56' ? 'قوائم الدرجات الشهرية' : 'سجل الصفوف الأولية', res.error);
+        const rows = (res.rows || []).filter(r => !r.failed && sheetGrades(kind).includes(r.gk));
+        const m = new Map<string, { key: string; label: string; count: number; ord: number }>();
+        for (const r of rows) {
+          const key = r.gk + '|' + r.rk;
+          const o = m.get(key) || { key, label: [r.stage, r.room].filter(Boolean).join(' — '), count: 0, ord: Number(r.gk) || 0 };
+          o.count++;
+          m.set(key, o);
+        }
+        const options = [...m.values()].sort((a, b) => a.ord - b.ord || a.label.localeCompare(b.label, 'ar'));
+        setSheetPick({ kind, options, rows });
+      },
+    });
+  };
+  const pickSheet = async (key: string) => {
+    const sp = sheetPick;
+    if (!sp) return;
+    const sel = sp.rows.filter(r => r.gk + '|' + r.rk === key);
+    if (!sel.length) return;
+    const title = classShort(sel[0].stage || '', sel[0].room || '');
+    setSheetBusy(true);
+    try {
+      const fname = (sp.kind === '56' ? 'قائمة درجات شهرية - ' : 'سجل درجات - ') + title.replace(/[\\/:*?"<>|]+/g, ' ');
+      const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
+      await FileSystem.writeAsStringAsync(uri, gradeSheetDocxBase64(sp.kind, sel, schoolShort(roster.school || ''), title), { encoding: FileSystem.EncodingType.Base64 });
+      setSheetPick(null);
+      await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: fname });
+    } catch (e) {
+      Alert.alert('تعذّر إنشاء القائمة', (e as Error)?.message || '');
+    } finally {
+      setSheetBusy(false);
+    }
+  };
+  const onTool = (k: ToolKey) => {
+    setShowTools(false);
+    if (k === 'form6') directForm6();
+    else if (k === 'sheet56') startSheet('56');
+    else if (k === 'sheet14') startSheet('14');
+    else if (k === 'roster') openRoster();
+    else if (k === 'stats') startStats();
+    else if (k === 'auditSite') startAudit('site');
+    else if (k === 'auditEmis') startAudit('emis');
+    else if (k === 'compare') startCompare();
+    else if (k === 'transfer') loadTransfer();
+    else if (k === 'placeFix') startPlaceFix();
+    else if (k === 'ops') setShowOps(true);
+  };
+
   /** (v8.41) زر مستقل: استمارة السادس الابتدائي مباشرة (بدون فتح شاشة الكشوفات) */
   const directForm6 = () => {
     toast('جارٍ تجهيز استمارة السادس الابتدائي…');
@@ -1582,6 +1644,7 @@ function Main() {
         {pendingUpdate ? (
           <IconButton icon="download" bg={colors.gold} color={colors.navy} onPress={() => setUpdate(pendingUpdate)} accessibilityLabel="تحديث جديد" />
         ) : null}
+        <IconButton icon="toolbox-outline" color={colors.gold} onPress={() => setShowTools(true)} accessibilityLabel="الأدوات" />
         <IconButton
           icon={dark ? 'white-balance-sunny' : 'weather-night'}
           color={colors.gold}
@@ -1678,6 +1741,10 @@ function Main() {
           setShowSettings(false);
           openRoster();
         }}
+        onTools={() => {
+          setShowSettings(false);
+          setShowTools(true);
+        }}
         onForm6={() => {
           setShowSettings(false);
           directForm6();
@@ -1772,6 +1839,15 @@ function Main() {
         onStop={() => emisRef.current?.injectJavaScript('window.__emisRosterStop=true;true;')}
         onExport={exportRoster}
         onForm6={() => exportForm6()}
+      />
+      <ToolsScreen visible={showTools} onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} />
+      <SheetPicker
+        visible={!!sheetPick}
+        title={sheetPick?.kind === '56' ? 'قوائم درجات الامتحانات الشهرية' : 'سجل درجات الصفوف الأولية'}
+        options={sheetPick?.options || []}
+        busy={sheetBusy}
+        onPick={pickSheet}
+        onClose={() => !sheetBusy && setSheetPick(null)}
       />
       <UpdateModal manifest={update} onClose={() => setUpdate(null)} />
       <CompareScreen
