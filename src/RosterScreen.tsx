@@ -10,11 +10,12 @@ export type RosterState = { visible: boolean; running: boolean; done?: number; t
 
 export function RosterScreen(props: {
   state: RosterState;
-  busy: '' | 'excel' | 'pdf' | 'word';
+  busy: '' | 'excel' | 'pdf' | 'word' | 'form6';
   onClose: () => void;
   onReload: () => void;
   onStop: () => void;
   onExport: (kind: 'excel' | 'pdf' | 'word', o: RosterOptions) => void;
+  onForm6: () => void;
 }) {
   const s = props.state;
   const rows = s.rows || [];
@@ -84,6 +85,17 @@ export function RosterScreen(props: {
                   ) : null}
                 </View>
               </View>
+
+              {rows.some(r => r.gk === '6') ? (
+                <Card style={[styles.box, { borderColor: colors.gold }]}>
+                  <Title icon="file-document-edit-outline" text="استمارة الامتحانات العامة — السادس الابتدائي" />
+                  <T style={{ fontSize: 12, color: colors.muted, lineHeight: 19 }}>
+                    الاستمارة الرسمية نفسها (Word) مملوءة من EMIS: الاسم الرباعي، الجنس (1/2)، الديانة (3/4/5)، الجنسية، سنة التولد، اسم الأم الثنائي، وعدد البنين والبنات. ما
+                    ليس في EMIS يبقى فارغاً (رمز المدرسة، المدير، مسقط الرأس، الانتساب...).
+                  </T>
+                  <Button kind="gold" icon="microsoft-word" label="إنشاء الاستمارة (Word)" onPress={props.onForm6} busy={props.busy === 'form6'} disabled={!!props.busy} />
+                </Card>
+              ) : null}
 
               <Card style={styles.box}>
                 <Title icon="file-tree-outline" text="نطاق التصدير" />

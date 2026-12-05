@@ -15,6 +15,7 @@ import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react
 import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/AuditScreen';
 import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/PlaceFixScreen';
 import { rosterDocxBase64 } from './src/docx';
+import { form6DocxBase64, sixthGrade } from './src/form6';
 import { auditFromRows, buildGroups, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
 import { type StatRow, StatsScreen, type StatsState, statsToRows } from './src/StatsScreen';
@@ -115,7 +116,7 @@ function Main() {
   const [moving, setMoving] = useState<number | null>(null);
   const [sharing, setSharing] = useState<number | null>(null);
   const [roster, setRoster] = useState<RosterState>({ visible: false, running: false });
-  const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf' | 'word'>('');
+  const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf' | 'word' | 'form6'>('');
   const rosterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [placeFix, setPlaceFix] = useState<PlaceFixState>({ visible: false, step: 'site' });
   const placeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1064,7 +1065,7 @@ function Main() {
     });
   };
   const openRoster = () => loadRoster(false);
-  const fontB64 = useRef<{ r: string; b: string } | null>(null);
+  const fontB64 = useRef<{ r: string; b: string; k: string } | null>(null);
   const loadFontsB64 = async () => {
     if (fontB64.current) return fontB64.current;
     const read = async (m: number) => {
@@ -1072,8 +1073,34 @@ function Main() {
       await a.downloadAsync();
       return FileSystem.readAsStringAsync(a.localUri || a.uri, { encoding: FileSystem.EncodingType.Base64 });
     };
-    fontB64.current = { r: await read(require('./assets/fonts/Cairo-Regular.ttf')), b: await read(require('./assets/fonts/Cairo-Bold.ttf')) };
+    // (v8.38) خط Tajawal للكشوف: Medium للنص، Bold للأسماء والعناوين، ExtraBold لاسم المدرسة
+    fontB64.current = {
+      r: await read(require('./assets/fonts/Tajawal-Medium.ttf')),
+      b: await read(require('./assets/fonts/Tajawal-Bold.ttf')),
+      k: await read(require('./assets/fonts/Tajawal-ExtraBold.ttf')),
+    };
     return fontB64.current;
+  };
+  /** (v8.38) استمارة «قائمة تلاميذ السادس الابتدائي المشاركين في الامتحانات العامة» (Word) */
+  const exportForm6 = async () => {
+    const rows = roster.rows || [];
+    if (rows.length && !rows.some(r => 'relText' in r)) {
+      // نسخة EMIS قديمة بلا الديانة والجنسية: نقرأها من جديد
+      toast('جارٍ تحديث بيانات EMIS للاستمارة… اضغط الزر مرة أخرى بعد انتهاء القراءة');
+      return void loadRoster(true);
+    }
+    const six = sixthGrade(rows);
+    if (!six.length) return void Alert.alert('لا يوجد طلاب', 'لم أجد طلاب الصف السادس الابتدائي في بيانات EMIS لهذه المدرسة.');
+    setRosterBusy('form6');
+    try {
+      const uri = (FileSystem.cacheDirectory || '') + 'قائمة السادس الابتدائي - الامتحانات العامة.docx';
+      await FileSystem.writeAsStringAsync(uri, form6DocxBase64(rows, roster.school || ''), { encoding: FileSystem.EncodingType.Base64 });
+      await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: 'استمارة السادس الابتدائي' });
+    } catch (e) {
+      Alert.alert('تعذّر إنشاء الاستمارة', (e as Error)?.message || '');
+    } finally {
+      setRosterBusy('');
+    }
   };
   const exportRoster = async (kind: 'excel' | 'pdf' | 'word', o: RosterOptions) => {
     const groups = buildGroups(roster.rows || [], o);
@@ -1094,7 +1121,7 @@ function Main() {
       } else {
         const f = await loadFontsB64();
         const { uri } = await Print.printToFileAsync({
-          html: rosterHtml(groups, o, school, f.r, f.b),
+          html: rosterHtml(groups, o, school, f.r, f.b, f.k),
           width: o.landscape ? 842 : 595,
           height: o.landscape ? 595 : 842,
         });
@@ -1728,6 +1755,7 @@ function Main() {
         onReload={() => loadRoster(true)}
         onStop={() => emisRef.current?.injectJavaScript('window.__emisRosterStop=true;true;')}
         onExport={exportRoster}
+        onForm6={exportForm6}
       />
       <UpdateModal manifest={update} onClose={() => setUpdate(null)} />
       <CompareScreen

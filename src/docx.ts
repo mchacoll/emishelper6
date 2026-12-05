@@ -35,7 +35,7 @@ function utf8(s: string): Uint8Array {
   }
   return Uint8Array.from(out);
 }
-function zipStored(files: { name: string; data: string }[]): Uint8Array {
+export function zipStored(files: { name: string; data: string }[]): Uint8Array {
   const parts: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
@@ -74,7 +74,7 @@ function zipStored(files: { name: string; data: string }[]): Uint8Array {
   return out;
 }
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-function base64(b: Uint8Array): string {
+export function base64(b: Uint8Array): string {
   let s = '';
   for (let i = 0; i < b.length; i += 3) {
     const n = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
@@ -84,7 +84,7 @@ function base64(b: Uint8Array): string {
 }
 
 /* ---------- WordprocessingML ---------- */
-const x = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const x = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const FONT = 'Arial';
 const run = (t: string, o: { b?: boolean; sz?: number; color?: string } = {}) =>
   `<w:r><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>${o.b ? '<w:b/><w:bCs/>' : ''}${o.color ? `<w:color w:val="${o.color}"/>` : ''}<w:sz w:val="${o.sz ?? 20}"/><w:szCs w:val="${o.sz ?? 20}"/><w:rtl/></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`;

@@ -17,6 +17,10 @@ export type RosterRow = {
   gender?: string;
   idNumber?: string;
   idType?: number;
+  m1?: string; // اسم الأم
+  m2?: string; // اسم والد الأم
+  relText?: string; // الديانة (نص)
+  natText?: string; // الجنسية (نص)
   phone?: string;
   dob?: string;
   address?: string;
@@ -187,7 +191,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 /** PDF (v8.35): A4 من اليمين إلى اليسار؛ الأرقام لا تنكسر أبداً (عرض الأعمدة من طول المحتوى،
     ويصغر الخط قليلاً عند الحاجة فقط)؛ رأس رسمي + بطاقات معلومات + خانات توقيع في نهاية كل كشف */
-export function rosterHtml(groups: Group[], o: RosterOptions, school: string, fontRegular: string, fontBold: string): string {
+export function rosterHtml(groups: Group[], o: RosterOptions, school: string, fontRegular: string, fontBold: string, fontBlack = fontBold): string {
   const NUM: FieldKey[] = ['idNumber', 'phone', 'dob'];
   const usable = o.landscape ? 1040 : 712; // عرض الصفحة المتاح بالبكسل (A4 ناقص الهوامش)
   const all = groups.flatMap(g => g.rows);
@@ -257,19 +261,20 @@ export function rosterHtml(groups: Group[], o: RosterOptions, school: string, fo
     .join('');
   return `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
 <style>
-@font-face { font-family: 'Cairo'; src: url(data:font/ttf;base64,${fontRegular}) format('truetype'); font-weight: 400; }
-@font-face { font-family: 'Cairo'; src: url(data:font/ttf;base64,${fontBold}) format('truetype'); font-weight: 700; }
+@font-face { font-family: 'Tajawal'; src: url(data:font/ttf;base64,${fontRegular}) format('truetype'); font-weight: 400; }
+@font-face { font-family: 'Tajawal'; src: url(data:font/ttf;base64,${fontBold}) format('truetype'); font-weight: 700; }
+@font-face { font-family: 'Tajawal'; src: url(data:font/ttf;base64,${fontBlack}) format('truetype'); font-weight: 800; }
 @page { size: A4 ${o.landscape ? 'landscape' : 'portrait'}; margin: 10mm 10mm 12mm 10mm; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font-family: 'Cairo', 'Noto Naskh Arabic', sans-serif; color: #12202B; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: 'Tajawal', 'Noto Naskh Arabic', sans-serif; color: #12202B; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 section { page-break-after: always; }
 section:last-child { page-break-after: auto; }
 header { margin-bottom: 8px; }
 .band { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px;
   background: linear-gradient(135deg, #0A2335 0%, #0F3B57 60%, #17506F 100%); color: #fff; border-radius: 12px; border-bottom: 4px solid #C9A24A; }
 .brand .doc { font-size: 11px; letter-spacing: .5px; color: #E9C97A; font-weight: 700; }
-.brand .school { font-size: 19px; font-weight: 700; line-height: 1.3; }
+.brand .school { font-size: 20px; font-weight: 800; line-height: 1.3; }
 .cls { text-align: center; background: rgba(255,255,255,.1); border: 1px solid rgba(233,201,122,.55); border-radius: 10px; padding: 6px 14px; font-size: 15px; font-weight: 700; white-space: nowrap; }
 .cls small { display: block; font-size: 13px; font-weight: 700; color: #E9C97A; margin-top: 1px; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }

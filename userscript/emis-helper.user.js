@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         مساعد EMIS – تعبئة تلقائية (v8.34.0)
+// @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.34.0
+// @version      8.38.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -316,7 +316,7 @@
     ui.dir = 'rtl';
 
     const head = mk('div', 'display:flex;justify-content:space-between;align-items:center;gap:8px');
-    head.appendChild(mk('b', 'font-size:13.5px;', title + ' v8.34.0'));
+    head.appendChild(mk('b', 'font-size:13.5px;', title + ' v8.38.0'));
     const minBtn = mk('button',
       'background:none;border:0;color:#fff;font-size:22px;' +
       'min-width:32px;min-height:32px;cursor:pointer;padding:0;line-height:1;', '−');
@@ -3790,6 +3790,13 @@
         let econ = [];
         try { econ = await optList('/selectoption/' + encodeURIComponent('حالة الاقتصادية')); } catch { /* ignore */ }
         const econMap = new Map(econ.map(x => [String(oVal(x)), oTxt(x)]));
+        // (v8.38) نص الديانة والجنسية (لاستمارة السادس الابتدائي)
+        let rels = [], ctry = [];
+        try { rels = await optList('/selectoption/' + encodeURIComponent('الديانة')); } catch { /* ignore */ }
+        try { ctry = await optList('/selectoption/' + encodeURIComponent('بلد الولادة')); } catch { /* ignore */ }
+        const relMap = new Map(rels.map(x => [String(oVal(x)), oTxt(x)]));
+        const ctryMap = new Map(ctry.map(x => [String(oVal(x)), oTxt(x)]));
+        const optText = (m, v) => { const k = String(v ?? '').trim(); return !k ? '' : m.get(k) || (/^\d+$/.test(k) ? '' : k); };
         const txt = v => clean(String(v && typeof v === 'object' ? (v.name || v.text || v.label || '') : (v ?? '')));
         const J = (...a) => a.map(txt).filter(Boolean).join(' ');
         const dOnly = v => { const m = String(v || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); return m ? m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0') : ''; };
@@ -3811,6 +3818,9 @@
                 name: txt(st.name), father: txt(st.fatherName), gf: txt(st.grandFatherName), ggf: txt(st.fathersGrandFatherName), sur: txt(st.surName),
                 full: txt(sum.fullName),
                 mother: J(st.motherName, st.mothersFatherName, st.mothersGrandFatherName),
+                m1: txt(st.motherName), m2: txt(st.mothersFatherName),
+                relText: optText(relMap, st.religion),
+                natText: optText(ctryMap, st.nationality),
                 gender: genderKey(st.gender),
                 idNumber: txt(st.identification && st.identification.idNumber),
                 idType: Number(st.identification && st.identification.idType) || 0,
