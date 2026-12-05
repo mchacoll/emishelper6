@@ -1,6 +1,6 @@
 /* (v8.36) ملف Word (docx) للكشوفات بدون مكتبات: XML + ضغط zip بسيط (بدون ضغط، «stored»)
    من اليمين إلى اليسار، A4 عمودي/أفقي، رأس الجدول يتكرر، والأرقام لا تنكسر */
-import { type FieldKey, FIELDS, type Group, type RosterOptions, type RosterRow, studentName } from './roster';
+import { type FieldKey, FIELDS, type Group, needsLandscape, type RosterOptions, type RosterRow, studentName } from './roster';
 
 /* ---------- zip (stored) ---------- */
 const CRC_TABLE = (() => {
@@ -100,31 +100,53 @@ const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-export function rosterDocxBase64(groups: Group[], o: RosterOptions, school: string): string {
+export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: string): string {
+  // (v8.39) أفقي تلقائياً إن لم تتسع الأعمدة عمودياً (مثل PDF)
+  const o = { ...o0, landscape: needsLandscape(groups, o0) };
   // عرض الصفحة المتاح بوحدة twips (A4: 11906 × 16838، الهوامش 567 = 1سم)
   const pageW = o.landscape ? 16838 : 11906;
   const pageH = o.landscape ? 11906 : 16838;
   const margin = 567;
   const usable = pageW - margin * 2;
   const all = groups.flatMap(g => g.rows);
-  const maxLen = (f: (r: RosterRow) => string) => all.reduce((m, r) => Math.max(m, f(r).length), 0);
-  // حجم الخط (نصف نقطة): 20 = 10pt، يصغر حتى تتسع الأعمدة الثابتة
-  let sz = 20;
-  const charTw = (s: number) => s * 6.2; // عرض رقم تقريبي بالـ twips لهذا الحجم
-  const fixedChars: Partial<Record<string, number>> = { n: String(all.length).length + 1 };
-  for (const k of o.fields) if (NUM.includes(k) || k === 'welfare') fixedChars[k] = Math.max(label(k).length * 0.7, maxLen(r => String(r[k] ?? '')));
-  const flex = ['name', ...o.fields.filter(k => !NUM.includes(k) && k !== 'welfare')];
-  const flexMin: Record<string, number> = { name: o.fourPart ? 2600 : 2100, address: 2200, mother: 1800, living: 1300 };
-  const fixedSum = (s: number) => Object.values(fixedChars).reduce((a: number, c) => a + (c || 0) * charTw(s) + 220, 0);
-  const flexSum = flex.reduce((a, k) => a + (flexMin[k] || 1500), 0);
-  while (sz > 15 && fixedSum(sz) + flexSum > usable) sz -= 1;
-  const widths: Record<string, number> = {};
-  for (const [k, c] of Object.entries(fixedChars)) widths[k] = Math.ceil((c || 0) * charTw(sz) + 220);
-  const rest = Math.max(usable - Object.values(widths).reduce((a, b) => a + b, 0), flex.length * 900);
-  const wt: Record<string, number> = { name: o.fourPart ? 1.5 : 1.2, address: 1.7, mother: 1.2, living: 0.8 };
-  const tw = flex.reduce((a, k) => a + (wt[k] || 1), 0);
-  for (const k of flex) widths[k] = Math.floor((rest * (wt[k] || 1)) / tw);
   const order = ['n', 'name', ...o.fields] as string[];
+  const FLEX = ['name', 'mother', 'address', 'living'];
+  const per = (k: string) => (k === 'n' || NUM.includes(k as FieldKey) ? 6.0 : k === 'name' ? 5.7 : 5.5); // twips لكل حرف × حجم الخط (نصف نقطة)
+  const textOf = (k: string, r: RosterRow, i: number) => (k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o.fourPart) : String(r[k as FieldKey] ?? ''));
+  const p90 = (arr: number[]) => {
+    const a = [...arr].sort((x2, y) => x2 - y);
+    return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * 0.9))] : 3;
+  };
+  const len: Record<string, number> = {};
+  for (const k of order) {
+    const l = all.map((r, i) => [...textOf(k, r, i)].length);
+    len[k] = Math.max(k === 'n' ? 2 : 3, FLEX.includes(k) ? p90(l) : Math.max(0, ...l));
+    // العمود لا يضيق عن أطول كلمة في عنوانه (فلا تنكسر الكلمة في رأس الجدول)
+    const hw = Math.max(...(k === 'n' ? ['ت'] : k === 'name' ? ['اسم', 'الطالب'] : label(k as FieldKey).split(/\s+/)).map(w => [...w].length));
+    len[k] = Math.max(len[k], Math.ceil(hw * 1.05));
+  }
+  const need = (k: string, size: number) => Math.ceil(len[k] * per(k) * size + 200);
+  let sz = 20; // 10pt
+  const total = (size: number) => order.reduce((a, k) => a + need(k, size), 0);
+  while (sz > 14 && total(sz) > usable) sz -= 1;
+  const widths: Record<string, number> = {};
+  for (const k of order) widths[k] = need(k, sz);
+  const sum = order.reduce((a, k) => a + widths[k], 0);
+  if (sum <= usable) {
+    const grow = sum - widths.n;
+    for (const k of order) if (k !== 'n') widths[k] = Math.floor(widths[k] + ((usable - sum) * widths[k]) / grow);
+  } else {
+    const flex = order.filter(k => FLEX.includes(k));
+    const rigid = order.filter(k => !FLEX.includes(k)).reduce((a, k) => a + widths[k], 0);
+    const fneed = flex.reduce((a, k) => a + widths[k], 0);
+    const avail = Math.max(flex.length * 900, usable - rigid);
+    for (const k of flex) widths[k] = Math.floor((avail * widths[k]) / fneed);
+  }
+  // حجم كل خلية: أكبر حجم يجعل النص في سطر واحد (لا يقل عن 6pt؛ وإن لم يتسع يلتف بدل أن يُقص)
+  const fitCell = (k: string, v: string) => {
+    const f = Math.floor((widths[k] - 160) / (Math.max(1, [...v].length) * per(k)));
+    return { size: Math.max(12, Math.min(sz, f)), wrap: f < 12 };
+  };
 
   const NAVY = '0F3B57', GOLD = 'C9A24A', ZEBRA = 'F3F6FA', LIGHT = 'EEF3F8';
   const border = `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="single" w:sz="4" w:space="0" w:color="CBD6E2"/>`).join('')}</w:tblBorders>`;
@@ -155,11 +177,17 @@ export function rosterDocxBase64(groups: Group[], o: RosterOptions, school: stri
           const fill = i % 2 ? ZEBRA : undefined;
           const cells = [
             cell(run(String(i + 1), { sz, color: '6A7886' }), widths.n, { fill, nowrap: true, jc: 'center' }),
-            cell(run(studentName(r, o.fourPart), { b: true, sz }), widths.name, { fill }),
+            // كل خلية في سطر واحد: يصغر الخط بقدر الحاجة فقط (لا ينزل حرف ولا رقم)
+            (() => {
+              const nm = studentName(r, o.fourPart);
+              const f = fitCell('name', nm);
+              return cell(run(nm, { b: true, sz: f.size }), widths.name, { fill, nowrap: !f.wrap });
+            })(),
             ...o.fields.map(k => {
               const v = String(r[k] ?? '') || '—';
               const isNum = NUM.includes(k) || k === 'welfare';
-              return cell(run(v, { sz: k === 'address' || k === 'mother' ? sz - 1 : sz }), widths[k], { fill, nowrap: isNum, jc: isNum ? 'center' : 'right' });
+              const f = fitCell(k, v);
+              return cell(run(v, { sz: f.size }), widths[k], { fill, nowrap: !f.wrap, jc: isNum ? 'center' : 'right' });
             }),
           ];
           return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.join('')}</w:tr>`;

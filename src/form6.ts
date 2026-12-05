@@ -5,9 +5,19 @@ import { FORM6_PARTS, FORM6_ROW } from './form6.generated';
 import { arCompare, type RosterRow } from './roster';
 
 const MIN_ROWS = 25; // عدد أسطر الاستمارة الأصلية
+// عرض أعمدة جدول الطلاب في الاستمارة (twips): ت، الاسم، الجنس، الديانة، الجنسية، التولد، اسم الأم، مسقط الرأس، الانتساب
+const COL_W = [532, 3026, 751, 892, 892, 976, 1718, 1301, 1042]; // (v8.39) اسم التلميذ أعرض
+/** أكبر حجم خط (نصف نقطة) يجعل النص في سطر واحد داخل عرض الخلية — لا ينزل حرف ولا رقم */
+export const fitSz = (text: string, widthTw: number, base: number, min = 12) => {
+  const len = Math.max(1, [...text].length);
+  // عرض الحرف ≈ هذا × الحجم (twips) — تقدير متحفّظ (أعرض من Arial) حتى لا يلتف النص في أي برنامج
+  const perChar = /^[\d\s\-/.:]+$/.test(text) ? 6.0 : 6.6;
+  const fit = Math.floor((widthTw - 230) / (len * perChar));
+  return Math.max(min, Math.min(base, fit));
+};
 const run = (t: string, sz = 24) =>
   t
-    ? `<w:r><w:rPr><w:b /><w:bCs /><w:sz w:val="${sz}" /><w:szCs w:val="${sz}" /><w:rtl /><w:lang w:bidi="ar-IQ" /></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`
+    ? `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial" /><w:b /><w:bCs /><w:sz w:val="${sz}" /><w:szCs w:val="${sz}" /><w:rtl /><w:lang w:bidi="ar-IQ" /></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`
     : '';
 
 const genderCode = (g?: string) => (g === 'm' ? '1' : g === 'f' ? '2' : '');
@@ -33,25 +43,26 @@ export function form6DocxBase64(rows: RosterRow[], school: string): string {
     .sort((a, b) => arCompare(a.name, b.name) || a.r.id - b.r.id);
   const boys = list.filter(v => v.r.gender === 'm').length;
   const girls = list.filter(v => v.r.gender === 'f').length;
+  const values = (i: number, v: { r: RosterRow; name: string }) => {
+    const r = v.r;
+    return [
+      String(i + 1),
+      v.name,
+      genderCode(r.gender),
+      religionCode(r.relText),
+      nationality(r.natText),
+      (r.dob || '').slice(0, 4),
+      [r.m1, r.m2].filter(Boolean).join(' '),
+      '', // مسقط الرأس (المحافظة): غير موجود في EMIS
+      '', // الانتساب: غير موجود في EMIS
+    ];
+  };
   const cells = (i: number, v?: { r: RosterRow; name: string }) => {
-    const r = v?.r;
-    const c = v
-      ? [
-          String(i + 1),
-          v.name,
-          genderCode(r!.gender),
-          religionCode(r!.relText),
-          nationality(r!.natText),
-          (r!.dob || '').slice(0, 4),
-          [r!.m1, r!.m2].filter(Boolean).join(' '),
-          '', // مسقط الرأس (المحافظة): غير موجود في EMIS
-          '', // الانتساب: غير موجود في EMIS
-        ]
-      : ['', '', '', '', '', '', '', '', ''];
+    const c = v ? values(i, v) : ['', '', '', '', '', '', '', '', ''];
     let row = FORM6_ROW;
     c.forEach((t, k) => {
-      // أحجام تناسب عرض أعمدة الاستمارة: الاسم واسم الأم 10.5، الجنسية 9 (لا تنكسر «عراقية»)
-      row = row.replace(`{{C${k}}}`, run(t, k === 1 || k === 6 ? 21 : k === 4 ? 18 : 24));
+      // أكبر حجم يتسع فيه النص في سطر واحد (الاسم 11pt، وغيره 12pt)؛ الاسم الطويل جداً وحده يصغر
+      row = row.replace(`{{C${k}}}`, run(t, fitSz(k === 0 ? String(list.length).replace(/\d/g, '0') : t || 'x', COL_W[k], k === 1 || k === 6 ? 22 : 24)));
     });
     return row;
   };
@@ -61,10 +72,10 @@ export function form6DocxBase64(rows: RosterRow[], school: string): string {
       ? {
           name: p.name,
           data: p.data
-            .replace('{{SCHOOL}}', x(school || ''))
-            .replace('{{BOYS}}', ' ' + boys)
-            .replace('{{GIRLS}}', ' ' + girls)
-            .replace('{{TOTAL}}', ' ' + list.length)
+            .replace('{{SCHOOL}}', run(school || '', fitSz(school || '', 3685, 24)))
+            .replace('{{BOYS}}', run(' ' + boys, 22))
+            .replace('{{GIRLS}}', run(' ' + girls, 22))
+            .replace('{{TOTAL}}', run(' ' + list.length, 22))
             .replace('{{ROWS}}', rowsXml),
         }
       : p,

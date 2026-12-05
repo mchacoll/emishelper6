@@ -16,7 +16,7 @@ import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/
 import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/PlaceFixScreen';
 import { rosterDocxBase64 } from './src/docx';
 import { form6DocxBase64, sixthGrade } from './src/form6';
-import { auditFromRows, buildGroups, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows } from './src/roster';
+import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
 import { type StatRow, StatsScreen, type StatsState, statsToRows } from './src/StatsScreen';
 import { type SiteStudent, TransferScreen, type TransferState } from './src/TransferScreen';
@@ -1122,8 +1122,8 @@ function Main() {
         const f = await loadFontsB64();
         const { uri } = await Print.printToFileAsync({
           html: rosterHtml(groups, o, school, f.r, f.b, f.k),
-          width: o.landscape ? 842 : 595,
-          height: o.landscape ? 595 : 842,
+          width: needsLandscape(groups, o) ? 842 : 595,
+          height: needsLandscape(groups, o) ? 595 : 842,
         });
         const dest = (FileSystem.cacheDirectory || '') + fname + '.pdf';
         await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});

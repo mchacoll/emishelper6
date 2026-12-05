@@ -191,32 +191,83 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 /** PDF (v8.35): A4 من اليمين إلى اليسار؛ الأرقام لا تنكسر أبداً (عرض الأعمدة من طول المحتوى،
     ويصغر الخط قليلاً عند الحاجة فقط)؛ رأس رسمي + بطاقات معلومات + خانات توقيع في نهاية كل كشف */
-export function rosterHtml(groups: Group[], o: RosterOptions, school: string, fontRegular: string, fontBold: string, fontBlack = fontBold): string {
+/** (v8.39) هل يجب أن يكون الكشف أفقياً؟ إذا لم تتسع الأعمدة عمودياً حتى بأصغر خط مقروء، يصبح أفقياً تلقائياً */
+export function needsLandscape(groups: Group[], o: RosterOptions): boolean {
+  if (o.landscape) return true;
+  const all = groups.flatMap(g => g.rows);
+  const NUMK = ['idNumber', 'phone', 'dob'];
+  const order = ['n', 'name', ...o.fields];
+  const p90 = (arr: number[]) => {
+    const a = [...arr].sort((x, y) => x - y);
+    return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * 0.9))] : 3;
+  };
+  const per = (k: string) => (k === 'n' || NUMK.includes(k) ? 0.6 : k === 'name' ? 0.57 : 0.55);
+  const len = (k: string) => {
+    const l = all.map((r, i) => [...(k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o.fourPart) : String(r[k as FieldKey] ?? ''))].length);
+    return ['name', 'mother', 'address', 'living'].includes(k) ? p90(l) : Math.max(3, ...l);
+  };
+  const total = order.reduce((a, k) => a + Math.ceil(len(k) * per(k) * 7.5 + 16), 0);
+  return total > 712;
+}
+
+export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, fontRegular: string, fontBold: string, fontBlack = fontBold): string {
+  const o = { ...o0, landscape: needsLandscape(groups, o0) };
   const NUM: FieldKey[] = ['idNumber', 'phone', 'dob'];
   const usable = o.landscape ? 1040 : 712; // عرض الصفحة المتاح بالبكسل (A4 ناقص الهوامش)
   const all = groups.flatMap(g => g.rows);
-  const maxLen = (f: (r: RosterRow) => string) => all.reduce((m, r) => Math.max(m, f(r).length), 0);
-  // أعمدة لا تنكسر: الترقيم + الأرقام + الرعاية/المستوى (قصيرة)
-  const fixedChars: Record<string, number> = { n: String(all.length).length + 1 };
-  for (const k of o.fields) if (NUM.includes(k) || k === 'welfare') fixedChars[k] = Math.max(fieldLabel(k).length * 0.8, maxLen(r => String(r[k] ?? '')));
-  const flexKeys: string[] = ['name', ...o.fields.filter(k => !NUM.includes(k) && k !== 'welfare')];
-  const flexMin: Record<string, number> = { name: o.fourPart ? 150 : 120, address: 130, mother: 105, living: 80 };
-  // أكبر خط يتسع: 11px ← 8px
-  let fs = 11;
-  const digitW = (size: number) => size * 0.62;
-  const fixedPx = (size: number) => Object.values(fixedChars).reduce((a, c) => a + c * digitW(size) + 14, 0);
-  const flexPx = flexKeys.reduce((a, k) => a + (flexMin[k] || 90), 0);
-  while (fs > 8 && fixedPx(fs) + flexPx > usable) fs -= 0.5;
-  const widths: Record<string, number> = {};
-  for (const [k, c] of Object.entries(fixedChars)) widths[k] = Math.ceil(c * digitW(fs) + 14);
-  const rest = Math.max(usable - Object.values(widths).reduce((a, b) => a + b, 0), flexKeys.length * 60);
-  const flexWeight: Record<string, number> = { name: o.fourPart ? 1.5 : 1.2, address: 1.7, mother: 1.2, living: 0.8 };
-  const fw = flexKeys.reduce((a, k) => a + (flexWeight[k] || 1), 0);
-  for (const k of flexKeys) widths[k] = Math.floor((rest * (flexWeight[k] || 1)) / fw);
+  // عرض العمود اللازم ليبقى كل نص في سطر واحد (عرض الحرف ≈ نسبة × حجم الخط)
+  const per = (k: string) => (k === 'n' || NUM.includes(k as FieldKey) ? 0.6 : k === 'name' ? 0.57 : 0.55);
+  const textOf = (k: string, r: RosterRow, i: number) => (k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o.fourPart) : String(r[k as FieldKey] ?? ''));
   const order = ['n', 'name', ...o.fields];
+  // طول المحتوى: الحد الأقصى للأرقام، والطول الغالب (90%) للأسماء والعنوان — الحالات النادرة الأطول تصغر وحدها
+  const p90 = (arr: number[]) => {
+    const a = [...arr].sort((x, y) => x - y);
+    return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * 0.9))] : 3;
+  };
+  const maxLen: Record<string, number> = {};
+  const FLEX = ['name', 'mother', 'address', 'living'];
+  for (const k of order) {
+    const lens = all.map((r, i) => [...textOf(k, r, i)].length);
+    maxLen[k] = Math.max(k === 'n' ? 2 : 3, FLEX.includes(k) ? p90(lens) : Math.max(0, ...lens));
+    // العمود لا يضيق عن أطول كلمة في عنوانه (فلا تنكسر الكلمة في رأس الجدول)
+    const hw = Math.max(...(k === 'n' ? ['ت'] : k === 'name' ? ['اسم', 'الطالب'] : fieldLabel(k as FieldKey).split(/\s+/)).map(w => [...w].length));
+    maxLen[k] = Math.max(maxLen[k], Math.ceil(hw * 1.05));
+  }
+  const need = (k: string, size: number) => Math.ceil(maxLen[k] * per(k) * size + 16);
+  let fs = 11;
+  const total = (size: number) => order.reduce((a, k) => a + need(k, size), 0);
+  while (fs > 7.5 && total(fs) > usable) fs -= 0.5;
+  const widths: Record<string, number> = {};
+  for (const k of order) widths[k] = need(k, fs);
+  const sum = order.reduce((a, k) => a + widths[k], 0);
+  if (sum <= usable) {
+    // يتسع: المساحة الزائدة بنسبة حاجة كل عمود (الترقيم لا يكبر)
+    const growSum = sum - widths.n;
+    for (const k of order) if (k !== 'n') widths[k] = Math.floor(widths[k] + ((usable - sum) * widths[k]) / growSum);
+  } else {
+    // لا يتسع حتى بأصغر خط: الأرقام كما هي، والاسم واسم الأم والعنوان والمستوى تتقاسم الباقي بالنسبة
+    const flex = order.filter(k => FLEX.includes(k));
+    const rigidSum = order.filter(k => !FLEX.includes(k)).reduce((a, k) => a + widths[k], 0);
+    const flexNeed = flex.reduce((a, k) => a + widths[k], 0);
+    const avail = Math.max(flex.length * 60, usable - rigidSum);
+    for (const k of flex) widths[k] = Math.floor((avail * widths[k]) / flexNeed);
+  }
+  const wrapAddress = false;
+
   const cols = order.map(k => `<col style="width:${widths[k]}px">`).join('');
   const head = ['ت', 'اسم الطالب', ...o.fields.map(fieldLabel)];
   const cls = (k: FieldKey) => (NUM.includes(k) ? 'num' : k === 'welfare' ? 'ctr' : 'tx');
+  // كل خلية في سطر واحد: حجم الخط يصغر بقدر الحاجة فقط حتى يتسع النص لعرض العمود (لا ينزل حرف ولا رقم)
+  const tdFit = (c: string, v: string, w: number, bold: boolean, wrap = false) => {
+    if (!v) return `<td class="${c}"><i>—</i></td>`;
+    const len = Math.max(1, [...v].length);
+    const k = /^[\d\s\-/.:]+$/.test(v) ? 0.6 : bold ? 0.57 : 0.55;
+    const fit = Math.floor(((w - 16) / (len * k)) * 2) / 2;
+    // عنوان طويل جداً لا يتسع حتى بخط 6.5: يلتف هو وحده (النص كاملاً)
+    if (wrap || fit < 6 || (c === 'tx' && fit < 6.5 && v.length > 30)) return `<td class="${c}" style="font-size:${Math.min(fs, 8)}px;white-space:normal;line-height:1.4">${esc(v)}</td>`;
+    const size = Math.max(6, Math.min(fs, fit));
+    return `<td class="${c}" style="font-size:${size}px">${esc(v)}</td>`;
+  };
   const pill = (label: string, value: string | number, gold = false) => `<div class="pill${gold ? ' gold' : ''}"><span>${esc(label)}</span><b>${esc(String(value))}</b></div>`;
   const sections = groups
     .map(g => {
@@ -243,8 +294,8 @@ export function rosterHtml(groups: Group[], o: RosterOptions, school: string, fo
       ${g.rows
         .map(
           (r, i) =>
-            `<tr><td class="idx"><span>${i + 1}</span></td><td class="nm">${esc(studentName(r, o.fourPart))}</td>${o.fields
-              .map(k => `<td class="${cls(k)}">${esc(String(r[k] ?? '')) || '<i>—</i>'}</td>`)
+            `<tr><td class="idx"><span>${i + 1}</span></td>${tdFit('nm', studentName(r, o.fourPart), widths.name, true)}${o.fields
+              .map(k => tdFit(cls(k), String(r[k] ?? ''), widths[k], false, wrapAddress && k === 'address'))
               .join('')}</tr>`,
         )
         .join('')}
@@ -286,15 +337,15 @@ table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout:
 thead { display: table-header-group; }
 th { background: #0F3B57; color: #fff; font-weight: 700; padding: 6px 4px; border-bottom: 3px solid #C9A24A; line-height: 1.3; font-size: .95em; }
 th + th, td + td { border-right: 1px solid #E1E8EF; }
-td { padding: 5px 6px; border-top: 1px solid #E6ECF2; vertical-align: middle; }
+td { padding: 5px 6px; border-top: 1px solid #E6ECF2; vertical-align: middle; white-space: nowrap; overflow: hidden; }
 tr { page-break-inside: avoid; }
 tbody tr:nth-child(even) td { background: #F5F8FB; }
 td.idx { text-align: center; padding: 3px; }
 td.idx span { display: inline-block; min-width: 1.9em; padding: 1px 4px; border-radius: 999px; background: #EAF0F6; color: #0F3B57; font-weight: 700; font-size: .9em; }
-td.nm { font-weight: 700; line-height: 1.45; }
+td.nm { font-weight: 700; }
 td.num { text-align: center; white-space: nowrap; direction: ltr; unicode-bidi: plaintext; font-variant-numeric: tabular-nums; letter-spacing: .2px; }
 td.ctr { text-align: center; white-space: nowrap; }
-td.tx { font-size: .9em; line-height: 1.5; color: #2A3A47; }
+td.tx { color: #2A3A47; }
 td i { color: #B4C0CC; font-style: normal; }
 .sign { display: flex; gap: 10px; margin-top: 14px; page-break-inside: avoid; }
 .sign div { flex: 1; height: 58px; border: 1px dashed #B9C6D3; border-radius: 10px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; }
