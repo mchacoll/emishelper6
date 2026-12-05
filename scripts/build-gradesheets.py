@@ -7,12 +7,25 @@ import json, re, zipfile
 
 def strip_ids(x): return re.sub(r' w14:(paraId|textId)="[^"]*"', '', x)
 
+def center_p(p):
+    # محاذاة الفقرة في الوسط (نحذف أي jc موجود ونضع center في مكانه الصحيح قبل rPr)
+    p = re.sub(r'<w:jc w:val="[^"]*" ?/>', '', p)
+    if '<w:pPr>' in p:
+        if '<w:rPr>' in p.split('</w:pPr>')[0]:
+            return p.replace('<w:rPr>', '<w:jc w:val="center" /><w:rPr>', 1)
+        return p.replace('</w:pPr>', '<w:jc w:val="center" /></w:pPr>', 1)
+    return re.sub(r'(<w:p[ >][^>]*>|<w:p>)', r'\1<w:pPr><w:jc w:val="center" /></w:pPr>', p, count=1)
+
 def name_cell(cell):
-    # يفرغ فقرة الخلية من أي نص، ويضع {{N}} قبل نهايتها
+    # يفرغ فقرة الخلية من أي نص، ويضع {{N}} قبل نهايتها، والاسم في وسط الخانة
     p = re.search(r'<w:p[ >].*?</w:p>', cell, re.S).group(0)
     np_ = re.sub(r'<w:r[ >].*?</w:r>', '', p, flags=re.S)
+    np_ = center_p(np_)
     np_ = np_[:np_.rindex('</w:p>')] + '{{N}}</w:p>'
-    return cell.replace(p, np_, 1)
+    out = cell.replace(p, np_, 1)
+    if '<w:vAlign' not in out:
+        out = out.replace('</w:tcPr>', '<w:vAlign w:val="center" /></w:tcPr>', 1)
+    return out
 
 def build(src, name_col, first_row, header_fix, footer_fix=None):
     z = zipfile.ZipFile(src)

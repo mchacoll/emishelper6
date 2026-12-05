@@ -168,6 +168,13 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
     return { size: Math.max(12, Math.min(sz, f)), wrap: f < 12 };
   };
 
+  // كل الأسماء بحجم واحد في الملف كله = حجم أطول اسم
+  const nameFit = groups
+    .flatMap(g => g.rows)
+    .reduce((m, r) => {
+      const f = fitCell('name', studentName(r, o0.fourPart));
+      return f.size < m.size ? f : m;
+    }, { size: sz, wrap: false });
   const NAVY = '0F3B57', GOLD = 'C9A24A', ZEBRA = 'F3F6FA', LIGHT = 'EEF3F8';
   const border = `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="single" w:sz="4" w:space="0" w:color="CBD6E2"/>`).join('')}</w:tblBorders>`;
   const body = groups
@@ -200,8 +207,7 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
             // كل خلية في سطر واحد: يصغر الخط بقدر الحاجة فقط (لا ينزل حرف ولا رقم)
             (() => {
               const nm = studentName(r, o.fourPart);
-              const f = fitCell('name', nm);
-              return cell(run(nm, { b: true, sz: f.size }), widths.name, { fill, nowrap: !f.wrap });
+              return cell(run(nm, { b: true, sz: nameFit.size }), widths.name, { fill, nowrap: !nameFit.wrap, jc: 'center' });
             })(),
             ...o.fields.map(k => {
               const v = String(r[k] ?? '') || '—';

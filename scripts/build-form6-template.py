@@ -39,8 +39,10 @@ cells = re.findall(r'<w:tc>.*?</w:tc>', tpl, re.S)
 assert len(cells) == 9, len(cells)
 for ci, c in enumerate(cells):
     nc = NOWRAP(c)
-    if ci not in (1, 6):  # كل الأعمدة في الوسط ما عدا الاسم واسم الأم
-        nc = nc.replace('<w:pPr><w:rPr>', '<w:pPr><w:jc w:val="center" /><w:rPr>', 1)
+    # كل الأعمدة في الوسط (ومنها اسم التلميذ واسم الأم)
+    nc = nc.replace('<w:pPr><w:rPr>', '<w:pPr><w:jc w:val="center" /><w:rPr>', 1)
+    if '<w:vAlign' not in nc:
+        nc = nc.replace('</w:tcPr>', '<w:vAlign w:val="center" /></w:tcPr>', 1)
     i = nc.rindex('</w:p>')
     nc = nc[:i] + '{{C%d}}' % ci + nc[i:]
     tpl = tpl.replace(c, nc, 1)

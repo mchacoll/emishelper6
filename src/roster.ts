@@ -268,6 +268,10 @@ export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, f
     const size = Math.max(6, Math.min(fs, fit));
     return `<td class="${c}" style="font-size:${size}px">${esc(v)}</td>`;
   };
+  // كل الأسماء بحجم واحد في الملف كله = أكبر حجم يتسع فيه أطول اسم
+  const nameLen = Math.max(1, ...groups.flatMap(g => g.rows).map(r => [...studentName(r, o.fourPart)].length));
+  const nameSize = Math.max(6, Math.min(fs, Math.floor(((widths.name - 16) / (nameLen * 0.57)) * 2) / 2));
+  const tdName = (v: string) => (v ? `<td class="nm" style="font-size:${nameSize}px">${esc(v)}</td>` : `<td class="nm"><i>—</i></td>`);
   const pill = (label: string, value: string | number, gold = false) => `<div class="pill${gold ? ' gold' : ''}"><span>${esc(label)}</span><b>${esc(String(value))}</b></div>`;
   const sections = groups
     .map(g => {
@@ -294,7 +298,7 @@ export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, f
       ${g.rows
         .map(
           (r, i) =>
-            `<tr><td class="idx"><span>${i + 1}</span></td>${tdFit('nm', studentName(r, o.fourPart), widths.name, true)}${o.fields
+            `<tr><td class="idx"><span>${i + 1}</span></td>${tdName(studentName(r, o.fourPart))}${o.fields
               .map(k => tdFit(cls(k), String(r[k] ?? ''), widths[k], false, wrapAddress && k === 'address'))
               .join('')}</tr>`,
         )
@@ -342,7 +346,7 @@ tr { page-break-inside: avoid; }
 tbody tr:nth-child(even) td { background: #F5F8FB; }
 td.idx { text-align: center; padding: 3px; }
 td.idx span { display: inline-block; min-width: 1.9em; padding: 1px 4px; border-radius: 999px; background: #EAF0F6; color: #0F3B57; font-weight: 700; font-size: .9em; }
-td.nm { font-weight: 700; }
+td.nm { font-weight: 700; text-align: center; vertical-align: middle; }
 td.num { text-align: center; white-space: nowrap; direction: ltr; unicode-bidi: plaintext; font-variant-numeric: tabular-nums; letter-spacing: .2px; }
 td.ctr { text-align: center; white-space: nowrap; }
 td.tx { color: #2A3A47; }

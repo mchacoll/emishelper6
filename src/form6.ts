@@ -8,10 +8,10 @@ const MIN_ROWS = 25; // عدد أسطر الاستمارة الأصلية
 // عرض أعمدة جدول الطلاب في الاستمارة (twips): ت، الاسم، الجنس، الديانة، الجنسية، التولد، اسم الأم، مسقط الرأس، الانتساب
 const COL_W = [532, 3026, 751, 892, 892, 976, 1718, 1301, 1042]; // (v8.39) اسم التلميذ أعرض
 /** أكبر حجم خط (نصف نقطة) يجعل النص في سطر واحد داخل عرض الخلية — لا ينزل حرف ولا رقم */
-export const fitSz = (text: string, widthTw: number, base: number, min = 12) => {
+export const fitSz = (text: string, widthTw: number, base: number, min = 12, perText = 6.6) => {
   const len = Math.max(1, [...text].length);
   // عرض الحرف ≈ هذا × الحجم (twips) — تقدير متحفّظ (أعرض من Arial) حتى لا يلتف النص في أي برنامج
-  const perChar = /^[\d\s\-/.:]+$/.test(text) ? 6.0 : 6.6;
+  const perChar = /^[\d\s\-/.:]+$/.test(text) ? 6.0 : perText;
   const fit = Math.floor((widthTw - 230) / (len * perChar));
   return Math.max(min, Math.min(base, fit));
 };
@@ -58,12 +58,14 @@ export function form6DocxBase64(rows: RosterRow[], school: string): string {
       '', // الانتساب: غير موجود في EMIS
     ];
   };
+  const nameSz = list.reduce((m, v) => Math.min(m, fitSz(v.name || 'x', COL_W[1], 22, 12, 5.8)), 22);
+  const motherSz = list.reduce((m, v) => Math.min(m, fitSz([v.r.m1, v.r.m2].filter(Boolean).join(' ') || 'x', COL_W[6], 22, 12, 5.8)), 22);
   const cells = (i: number, v?: { r: RosterRow; name: string }) => {
     const c = v ? values(i, v) : ['', '', '', '', '', '', '', '', ''];
     let row = FORM6_ROW;
     c.forEach((t, k) => {
-      // أكبر حجم يتسع فيه النص في سطر واحد (الاسم 11pt، وغيره 12pt)؛ الاسم الطويل جداً وحده يصغر
-      row = row.replace(`{{C${k}}}`, run(t, fitSz(k === 0 ? String(list.length).replace(/\d/g, '0') : t || 'x', COL_W[k], k === 1 || k === 6 ? 22 : 24)));
+      // اسم التلميذ واسم الأم: حجم واحد لكل العمود (أكبر حجم يتسع فيه أطول اسم)؛ وغيرهما حسب طول القيمة
+      row = row.replace(`{{C${k}}}`, run(t, k === 1 ? nameSz : k === 6 ? motherSz : fitSz(k === 0 ? String(list.length).replace(/\d/g, '0') : t || 'x', COL_W[k], 24)));
     });
     return row;
   };
