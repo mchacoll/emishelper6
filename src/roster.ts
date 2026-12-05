@@ -165,58 +165,116 @@ export function rosterXlsxBase64(groups: Group[], o: RosterOptions, school: stri
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** PDF: صفحات A4 من اليمين إلى اليسار، كل شعبة تبدأ بصفحة جديدة، ورأس الجدول يتكرر */
+/** PDF (v8.35): A4 من اليمين إلى اليسار؛ الأرقام لا تنكسر أبداً (عرض الأعمدة من طول المحتوى،
+    ويصغر الخط قليلاً عند الحاجة فقط)؛ رأس رسمي + بطاقات معلومات + خانات توقيع في نهاية كل كشف */
 export function rosterHtml(groups: Group[], o: RosterOptions, school: string, fontRegular: string, fontBold: string): string {
+  const NUM: FieldKey[] = ['idNumber', 'phone', 'dob'];
+  const usable = o.landscape ? 1040 : 712; // عرض الصفحة المتاح بالبكسل (A4 ناقص الهوامش)
+  const all = groups.flatMap(g => g.rows);
+  const maxLen = (f: (r: RosterRow) => string) => all.reduce((m, r) => Math.max(m, f(r).length), 0);
+  // أعمدة لا تنكسر: الترقيم + الأرقام + الرعاية/المستوى (قصيرة)
+  const fixedChars: Record<string, number> = { n: String(all.length).length + 1 };
+  for (const k of o.fields) if (NUM.includes(k) || k === 'welfare') fixedChars[k] = Math.max(fieldLabel(k).length * 0.8, maxLen(r => String(r[k] ?? '')));
+  const flexKeys: string[] = ['name', ...o.fields.filter(k => !NUM.includes(k) && k !== 'welfare')];
+  const flexMin: Record<string, number> = { name: o.fourPart ? 150 : 120, address: 130, mother: 105, living: 80 };
+  // أكبر خط يتسع: 11px ← 8px
+  let fs = 11;
+  const digitW = (size: number) => size * 0.62;
+  const fixedPx = (size: number) => Object.values(fixedChars).reduce((a, c) => a + c * digitW(size) + 14, 0);
+  const flexPx = flexKeys.reduce((a, k) => a + (flexMin[k] || 90), 0);
+  while (fs > 8 && fixedPx(fs) + flexPx > usable) fs -= 0.5;
+  const widths: Record<string, number> = {};
+  for (const [k, c] of Object.entries(fixedChars)) widths[k] = Math.ceil(c * digitW(fs) + 14);
+  const rest = Math.max(usable - Object.values(widths).reduce((a, b) => a + b, 0), flexKeys.length * 60);
+  const flexWeight: Record<string, number> = { name: o.fourPart ? 1.5 : 1.2, address: 1.7, mother: 1.2, living: 0.8 };
+  const fw = flexKeys.reduce((a, k) => a + (flexWeight[k] || 1), 0);
+  for (const k of flexKeys) widths[k] = Math.floor((rest * (flexWeight[k] || 1)) / fw);
+  const order = ['n', 'name', ...o.fields];
+  const cols = order.map(k => `<col style="width:${widths[k]}px">`).join('');
   const head = ['ت', 'اسم الطالب', ...o.fields.map(fieldLabel)];
-  const wide: Partial<Record<FieldKey, number>> = { address: 2.2, mother: 1.6 };
-  const weights = [0.35, o.fourPart ? 2 : 1.6, ...o.fields.map(k => wide[k] || 1)];
-  const sum = weights.reduce((a, b) => a + b, 0);
-  const cols = weights.map(w => `<col style="width:${((100 * w) / sum).toFixed(2)}%">`).join('');
+  const cls = (k: FieldKey) => (NUM.includes(k) ? 'num' : k === 'welfare' ? 'ctr' : 'tx');
+  const pill = (label: string, value: string | number, gold = false) => `<div class="pill${gold ? ' gold' : ''}"><span>${esc(label)}</span><b>${esc(String(value))}</b></div>`;
   const sections = groups
-    .map(
-      g => `
+    .map(g => {
+      const boys = g.rows.filter(r => r.gender === 'm').length;
+      const girls = g.rows.filter(r => r.gender === 'f').length;
+      return `
 <section>
-  <div class="title">كشف بيانات الطلاب</div>
-  <div class="sub">${esc(school ? school + ' · ' : '')}${esc(groupTitle(g))}</div>
-  <div class="meta">عدد الطلاب: ${g.rows.length}&nbsp;&nbsp;|&nbsp;&nbsp;الذكور: ${g.rows.filter(r => r.gender === 'm').length}&nbsp;&nbsp;|&nbsp;&nbsp;الإناث: ${g.rows.filter(r => r.gender === 'f').length}&nbsp;&nbsp;|&nbsp;&nbsp;تاريخ التصدير: ${today()}</div>
-  <table>
+  <header>
+    <div class="band">
+      <div class="brand">
+        <div class="doc">كشف بيانات الطلاب</div>
+        <div class="school">${esc(school || 'المدرسة')}</div>
+      </div>
+      <div class="cls">${esc(g.stage)}<small>${esc(g.room ? 'الشعبة ' + g.room : 'بدون شعبة')}</small></div>
+    </div>
+    <div class="pills">
+      ${pill('عدد الطلاب', g.rows.length, true)}${boys ? pill('الذكور', boys) : ''}${girls ? pill('الإناث', girls) : ''}${pill('تاريخ الكشف', today())}${pill('المصدر', 'EMIS')}
+    </div>
+  </header>
+  <table style="font-size:${fs}px">
     <colgroup>${cols}</colgroup>
     <thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
     <tbody>
       ${g.rows
         .map(
           (r, i) =>
-            `<tr><td class="n">${i + 1}</td><td class="nm">${esc(studentName(r, o.fourPart))}</td>${o.fields
-              .map(k => `<td class="${k === 'address' || k === 'mother' ? 'tx' : 'c'}">${esc(String(r[k] ?? ''))}</td>`)
+            `<tr><td class="idx"><span>${i + 1}</span></td><td class="nm">${esc(studentName(r, o.fourPart))}</td>${o.fields
+              .map(k => `<td class="${cls(k)}">${esc(String(r[k] ?? '')) || '<i>—</i>'}</td>`)
               .join('')}</tr>`,
         )
         .join('')}
     </tbody>
   </table>
-</section>`,
-    )
+  <div class="sign">
+    <div><span>المعلم المسؤول</span></div>
+    <div><span>معاون المدير</span></div>
+    <div><span>مدير المدرسة</span></div>
+    <div class="stamp"><span>الختم</span></div>
+  </div>
+</section>`;
+    })
     .join('');
   return `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
 <style>
 @font-face { font-family: 'Cairo'; src: url(data:font/ttf;base64,${fontRegular}) format('truetype'); font-weight: 400; }
 @font-face { font-family: 'Cairo'; src: url(data:font/ttf;base64,${fontBold}) format('truetype'); font-weight: 700; }
-@page { size: A4 ${o.landscape ? 'landscape' : 'portrait'}; margin: 12mm 10mm 14mm 10mm; }
+@page { size: A4 ${o.landscape ? 'landscape' : 'portrait'}; margin: 10mm 10mm 12mm 10mm; }
 * { box-sizing: border-box; }
-body { font-family: 'Cairo', 'Noto Naskh Arabic', sans-serif; color: #13212C; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { margin: 0; padding: 0; }
+body { font-family: 'Cairo', 'Noto Naskh Arabic', sans-serif; color: #12202B; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 section { page-break-after: always; }
 section:last-child { page-break-after: auto; }
-.title { background: #0C2C44; color: #fff; text-align: center; font-weight: 700; font-size: 17px; padding: 9px; border-radius: 8px; border-bottom: 3px solid #C9A24A; }
-.sub { margin-top: 6px; background: #EEF2F8; text-align: center; font-weight: 700; font-size: 12.5px; padding: 6px; border-radius: 6px; }
-.meta { margin-top: 4px; margin-bottom: 8px; background: #EEF2F8; text-align: center; font-size: 11px; padding: 5px; border-radius: 6px; color: #3A4A58; }
-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10.5px; }
+header { margin-bottom: 8px; }
+.band { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px;
+  background: linear-gradient(135deg, #0A2335 0%, #0F3B57 60%, #17506F 100%); color: #fff; border-radius: 12px; border-bottom: 4px solid #C9A24A; }
+.brand .doc { font-size: 11px; letter-spacing: .5px; color: #E9C97A; font-weight: 700; }
+.brand .school { font-size: 19px; font-weight: 700; line-height: 1.3; }
+.cls { text-align: center; background: rgba(255,255,255,.1); border: 1px solid rgba(233,201,122,.55); border-radius: 10px; padding: 6px 14px; font-size: 15px; font-weight: 700; white-space: nowrap; }
+.cls small { display: block; font-size: 13px; font-weight: 700; color: #E9C97A; margin-top: 1px; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.pill { display: flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #EEF3F8; border: 1px solid #D9E2EC; font-size: 10.5px; color: #3A4B5A; }
+.pill b { color: #0F3B57; font-size: 11.5px; }
+.pill.gold { background: #FBF3E2; border-color: #E9D3A0; }
+.pill.gold b { color: #8A6413; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; border: 1px solid #CBD6E2; border-radius: 10px; overflow: hidden; }
 thead { display: table-header-group; }
-th { background: #1B4D6E; color: #fff; font-weight: 700; padding: 6px 4px; border: 1px solid #1B4D6E; }
-td { border: 1px solid #D5DDE6; padding: 5px 4px; vertical-align: middle; word-wrap: break-word; }
+th { background: #0F3B57; color: #fff; font-weight: 700; padding: 6px 4px; border-bottom: 3px solid #C9A24A; line-height: 1.3; font-size: .95em; }
+th + th, td + td { border-right: 1px solid #E1E8EF; }
+td { padding: 5px 6px; border-top: 1px solid #E6ECF2; vertical-align: middle; }
 tr { page-break-inside: avoid; }
-tbody tr:nth-child(even) td { background: #F6F8FB; }
-td.n { text-align: center; color: #6A7886; }
-td.nm { font-weight: 700; }
-td.c { text-align: center; direction: ltr; unicode-bidi: plaintext; }
-td.tx { font-size: 9.5px; line-height: 1.5; }
+tbody tr:nth-child(even) td { background: #F5F8FB; }
+td.idx { text-align: center; padding: 3px; }
+td.idx span { display: inline-block; min-width: 1.9em; padding: 1px 4px; border-radius: 999px; background: #EAF0F6; color: #0F3B57; font-weight: 700; font-size: .9em; }
+td.nm { font-weight: 700; line-height: 1.45; }
+td.num { text-align: center; white-space: nowrap; direction: ltr; unicode-bidi: plaintext; font-variant-numeric: tabular-nums; letter-spacing: .2px; }
+td.ctr { text-align: center; white-space: nowrap; }
+td.tx { font-size: .9em; line-height: 1.5; color: #2A3A47; }
+td i { color: #B4C0CC; font-style: normal; }
+.sign { display: flex; gap: 10px; margin-top: 14px; page-break-inside: avoid; }
+.sign div { flex: 1; height: 58px; border: 1px dashed #B9C6D3; border-radius: 10px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; }
+.sign span { font-size: 10.5px; color: #5A6B7A; font-weight: 700; border-top: 1px solid #C9D4DE; padding-top: 3px; min-width: 70%; text-align: center; }
+.sign .stamp { flex: .7; border-radius: 50%; border-color: #E0C47D; }
+.sign .stamp span { border: 0; color: #A07A20; }
 </style></head><body>${sections}</body></html>`;
 }
