@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         مساعد EMIS – تعبئة تلقائية (v8.32.0)
+// @name         مساعد EMIS – تعبئة تلقائية (v8.33.0)
 // @namespace    emis-helper
-// @version      8.32.0
+// @version      8.33.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -316,7 +316,7 @@
     ui.dir = 'rtl';
 
     const head = mk('div', 'display:flex;justify-content:space-between;align-items:center;gap:8px');
-    head.appendChild(mk('b', 'font-size:13.5px;', title + ' v8.32.0'));
+    head.appendChild(mk('b', 'font-size:13.5px;', title + ' v8.33.0'));
     const minBtn = mk('button',
       'background:none;border:0;color:#fff;font-size:22px;' +
       'min-width:32px;min-height:32px;cursor:pointer;padding:0;line-height:1;', '−');
@@ -3761,6 +3761,75 @@
     }
     window.__emisPlaceScan = items => { placeScanApi(items || []); return true; };
     window.__emisPlaceApply = list => { placeApplyApi(list || []); return true; };
+
+    /* (v8.33) كشوفات الطلاب: بيانات كل طالب من EMIS (قراءة فقط) لكشوف Excel / PDF */
+    let rosterBusy = false;
+    async function rosterApi() {
+      if (rosterBusy) return;
+      rosterBusy = true;
+      window.__emisRosterStop = false;
+      const out = o => gmSet('emis_roster_v1', JSON.stringify({ ...o, t: Date.now() }));
+      try {
+        const sm = location.pathname.match(/schools\/(\d+)/);
+        if (!sm) throw new Error('افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
+        out({ running: true, done: 0, total: 0 });
+        const list = [];
+        for (let page = 1; page <= 20; page++) {
+          const q = new URLSearchParams({ page: String(page), rowsPerPage: '3000', sortBy: 'id', sortOrder: 'desc', entityId: sm[1] });
+          const j = await emisApi('/student/getstudents?' + q);
+          const data = (j && j.data) || [];
+          list.push(...data.filter(x => x && x.id != null));
+          const total = j && j.meta && j.meta.totalCount;
+          if (!data.length || (total ? page * 3000 >= total : data.length < 3000)) break;
+        }
+        let econ = [];
+        try { econ = await optList('/selectoption/' + encodeURIComponent('حالة الاقتصادية')); } catch { /* ignore */ }
+        const econMap = new Map(econ.map(x => [String(oVal(x)), oTxt(x)]));
+        const txt = v => clean(String(v && typeof v === 'object' ? (v.name || v.text || v.label || '') : (v ?? '')));
+        const J = (...a) => a.map(txt).filter(Boolean).join(' ');
+        const dOnly = v => { const m = String(v || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); return m ? m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0') : ''; };
+        const rows = [];
+        let done = 0, failed = 0, idx = 0;
+        const worker = async () => {
+          while (idx < list.length && !window.__emisRosterStop) {
+            const sum = list[idx++];
+            const stage = txt(sum.studentStage || sum.stageName || sum.stage), room = txt(sum.classRoomName || sum.classRoom);
+            const base = { id: sum.id, stage, room, gk: gradeKey(stage), rk: roomKey(room) };
+            try {
+              const st = unwrap(await emisApi('/student/getstudent/' + sum.id));
+              if (!st || !st.id) throw new Error('empty');
+              const a = st.address || {};
+              const phone = [st.homePhoneNumber, a.mobilePhoneNumber, st.mobilePhoneNumber, a.homePhoneNumber]
+                .map(v => clean(String(v ?? ''))).find(v => v && v !== 'null' && v !== '-') || '';
+              rows.push({
+                ...base,
+                name: txt(st.name), father: txt(st.fatherName), gf: txt(st.grandFatherName), ggf: txt(st.fathersGrandFatherName), sur: txt(st.surName),
+                full: txt(sum.fullName),
+                mother: J(st.motherName, st.mothersFatherName, st.mothersGrandFatherName),
+                gender: genderKey(st.gender),
+                idNumber: txt(st.identification && st.identification.idNumber),
+                phone,
+                dob: dOnly(st.dateOfBirth),
+                address: [a.town, a.area, a.quarter, a.street, a.closestLocation].map(v => clean(String(v ?? ''))).filter(v => v && !/^[0٠\-.]+$/.test(v)).join('، '),
+                welfare: st.isCoveredBySocialWelfare ? 'نعم' : 'لا',
+                living: econMap.get(String(st.economicLevel)) || '',
+              });
+            } catch {
+              failed++;
+              rows.push({ ...base, full: txt(sum.fullName), failed: true });
+            }
+            done++;
+            if (done % 5 === 0 || done === list.length) out({ running: true, done, total: list.length });
+            await new Promise(r => setTimeout(r, 60));
+          }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+        out({ running: false, done, total: list.length, failed, stopped: !!window.__emisRosterStop, rows });
+      } catch (e) {
+        out({ running: false, error: (e && e.message) || String(e) });
+      } finally { rosterBusy = false; }
+    }
+    window.__emisRoster = () => { rosterApi(); return true; };
 
     const api = createBar('مساعد EMIS',
       ui => guarded(ui, async () => {

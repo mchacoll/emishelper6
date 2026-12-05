@@ -25,6 +25,7 @@ export function SettingsScreen(props: {
   onStats: () => void;
   onTransfer: () => void;
   onPlaceFix: () => void;
+  onRoster: () => void;
   opsCount: number;
   onCheckUpdate: () => void;
   onShareApp: () => void;
@@ -128,6 +129,7 @@ export function SettingsScreen(props: {
           <Card style={{ padding: 14, gap: 10 }}>
             <Button kind="soft" icon="scale-balance" label="مقارنة موقع الطلاب مع EMIS" onPress={props.onCompare} compact />
             <Button kind="soft" icon="history" label={`سجل العمليات (${props.opsCount})`} onPress={props.onShowOps} compact />
+            <Button kind="primary" icon="file-table-box-multiple-outline" label="كشوفات الطلاب (Excel / PDF)" onPress={props.onRoster} compact />
             <Button kind="soft" icon="chart-box-outline" label="إحصاء المدرسة (الموقع و EMIS)" onPress={props.onStats} compact />
             <Button kind="soft" icon="swap-horizontal" label="نقل طالب إلى صف أو شعبة" onPress={props.onTransfer} compact />
             <Button kind="gold" icon="map-marker-check" label="تصحيح المكان والمدينة في EMIS (التوحيد، الوجدان)" onPress={props.onPlaceFix} compact />

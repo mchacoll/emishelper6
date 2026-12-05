@@ -2,7 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import { Asset } from 'expo-asset';
 import { useFonts } from 'expo-font';
+import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { StatusBar } from 'expo-status-bar';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -12,6 +14,8 @@ import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react
 
 import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/AuditScreen';
 import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/PlaceFixScreen';
+import { type RosterOptions, buildGroups, rosterHtml, rosterXlsxBase64 } from './src/roster';
+import { RosterScreen, type RosterState } from './src/RosterScreen';
 import { type StatRow, StatsScreen, type StatsState, statsToRows } from './src/StatsScreen';
 import { type SiteStudent, TransferScreen, type TransferState } from './src/TransferScreen';
 import { PreviewModal, type Preview, type PreviewRow } from './src/PreviewModal';
@@ -107,6 +111,9 @@ function Main() {
   const [transfer, setTransfer] = useState<TransferState>({ visible: false, loading: false, list: [] });
   const [moving, setMoving] = useState<number | null>(null);
   const [sharing, setSharing] = useState<number | null>(null);
+  const [roster, setRoster] = useState<RosterState>({ visible: false, running: false });
+  const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf'>('');
+  const rosterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [placeFix, setPlaceFix] = useState<PlaceFixState>({ visible: false, step: 'site' });
   const placeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const placeChanges = useRef<PlaceChange[]>([]);
@@ -717,6 +724,12 @@ function Main() {
           return;
         case 'act': {
           if (m.ok) return;
+          if (m.action === 'roster-school:site') return;
+          if (m.action === 'roster:emis') {
+            if (rosterTimer.current) clearTimeout(rosterTimer.current);
+            setRoster(r => ({ ...r, running: false, error: 'سجّل الدخول وافتح «إدارة الطلاب» في EMIS' }));
+            return;
+          }
           if (m.action === 'places:site' || m.action === 'places:emis') {
             if (placeTimer.current) clearTimeout(placeTimer.current);
             setPlaceFix(p => ({ ...p, step: 'error', error: m.action === 'places:site' ? 'افتح صفحة المنسق في موقع الطلاب' : 'سجّل الدخول وافتح «إدارة الطلاب» في EMIS' }));
@@ -768,7 +781,17 @@ function Main() {
           if (pane === 'site') {
             // طلب زر «إرسال إلى EMIS»: يتولاه التطبيق فقط (لا يُمرَّر لـ EMIS حتى لا يُسجَّل مرتين)
             if (m.k === K_SEND) return void (str && onSendRequest(str));
-            if (m.k === 'emis_site_places_v1') return void (str && onSitePlaces(str));
+            if (m.k === 'emis_site_places_v1') {
+              // يُستخدم لتصحيح المكان، ولاسم المدرسة في رأس الكشوفات
+              try {
+                const sc = JSON.parse(str || '{}').school;
+                if (sc) setRoster(r => ({ ...r, school: sc }));
+              } catch {
+                /* ignore */
+              }
+              if (placeFix.visible && placeFix.step === 'site') onSitePlaces(str);
+              return;
+            }
             if (m.k === 'emis_site_students_v1') {
               try {
                 const r = JSON.parse(str || '{}');
@@ -783,6 +806,7 @@ function Main() {
             if (m.k === 'emis_stats_v1') return void (str && onStats(str));
             if (m.k === 'emis_move_v1') return void (str && onMoveResult(str));
             if (m.k === 'emis_place_v1') return void (str && onPlace(str));
+            if (m.k === 'emis_roster_v1') return void (str && onRoster(str));
             if (m.k === K_UPD) return void (str && onUpdRequest(str));
             if (m.k === K_CMP) return void (str && onCompareResult(str));
             if (m.k === K_MARKMANY) return void (str && onMarkManyProgress(str));
@@ -804,6 +828,7 @@ function Main() {
             if (m.k === 'emis_stats_v1') return void (str && onStats(str));
             if (m.k === 'emis_move_v1') return void (str && onMoveResult(str));
             if (m.k === 'emis_place_v1') return void (str && onPlace(str));
+            if (m.k === 'emis_roster_v1') return void (str && onRoster(str));
             if (m.k === K_EXIST) return void (str && onEmisList(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
@@ -877,6 +902,75 @@ function Main() {
   };
 
   const reload = (p: Pane) => setReloadKey(k => ({ ...k, [p]: k[p] + 1 }));
+
+  /* ===================== كشوفات الطلاب (من EMIS) ===================== */
+  const armRoster = () => {
+    if (rosterTimer.current) clearTimeout(rosterTimer.current);
+    rosterTimer.current = setTimeout(() => setRoster(r => (r.running ? { ...r, running: false, error: 'EMIS لا يرد — سجّل الدخول وافتح «إدارة الطلاب» ثم أعد المحاولة' } : r)), 60000);
+  };
+  const loadRoster = () => {
+    setRoster(r => ({ visible: true, running: true, done: 0, total: 0, school: r.school }));
+    armRoster();
+    injectAct('emis', '!!window.__emisRoster&&window.__emisRoster()', 'roster:emis');
+    // اسم المدرسة لرأس الكشف (من موقع الطلاب إن كان مفتوحاً)
+    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
+  };
+  const openRoster = () => {
+    if (roster.rows?.length) setRoster(r => ({ ...r, visible: true }));
+    else loadRoster();
+  };
+  const onRoster = (raw: string) => {
+    let r: Omit<RosterState, 'visible'>;
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (r.running) armRoster();
+    else if (rosterTimer.current) clearTimeout(rosterTimer.current);
+    setRoster(x => ({ ...x, ...r, running: !!r.running }));
+  };
+  const fontB64 = useRef<{ r: string; b: string } | null>(null);
+  const loadFontsB64 = async () => {
+    if (fontB64.current) return fontB64.current;
+    const read = async (m: number) => {
+      const a = Asset.fromModule(m);
+      await a.downloadAsync();
+      return FileSystem.readAsStringAsync(a.localUri || a.uri, { encoding: FileSystem.EncodingType.Base64 });
+    };
+    fontB64.current = { r: await read(require('./assets/fonts/Cairo-Regular.ttf')), b: await read(require('./assets/fonts/Cairo-Bold.ttf')) };
+    return fontB64.current;
+  };
+  const exportRoster = async (kind: 'excel' | 'pdf', o: RosterOptions) => {
+    const groups = buildGroups(roster.rows || [], o);
+    if (!groups.length) return;
+    const school = roster.school || '';
+    const base = groups.length === 1 ? [groups[0].stage, groups[0].room].filter(Boolean).join('-') : o.scope === 'grade' ? groups[0].stage : 'المدرسة';
+    const fname = ('كشف ' + base).replace(/[\\/:*?"<>|]+/g, ' ').trim();
+    setRosterBusy(kind);
+    try {
+      if (kind === 'excel') {
+        const uri = (FileSystem.cacheDirectory || '') + fname + '.xlsx';
+        await FileSystem.writeAsStringAsync(uri, rosterXlsxBase64(groups, o, school), { encoding: FileSystem.EncodingType.Base64 });
+        await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', dialogTitle: fname });
+      } else {
+        const f = await loadFontsB64();
+        const { uri } = await Print.printToFileAsync({
+          html: rosterHtml(groups, o, school, f.r, f.b),
+          width: o.landscape ? 842 : 595,
+          height: o.landscape ? 595 : 842,
+        });
+        const dest = (FileSystem.cacheDirectory || '') + fname + '.pdf';
+        await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
+        await FileSystem.moveAsync({ from: uri, to: dest });
+        await Sharing.shareAsync(dest, { mimeType: 'application/pdf', dialogTitle: fname, UTI: 'com.adobe.pdf' });
+      }
+    } catch (e) {
+      Alert.alert('تعذّر إنشاء الكشف', (e as Error)?.message || '');
+    } finally {
+      setRosterBusy('');
+    }
+  };
 
   /* ===================== مشاركة التطبيق ===================== */
   const shareApp = () => {
@@ -1379,6 +1473,10 @@ function Main() {
           setShowSettings(false);
           startPlaceFix();
         }}
+        onRoster={() => {
+          setShowSettings(false);
+          openRoster();
+        }}
         opsCount={ops.length}
         onShowGuide={() => {
           setShowSettings(false);
@@ -1450,6 +1548,18 @@ function Main() {
         onApply={applyPlaceFix}
         onStop={() => emisRef.current?.injectJavaScript('window.__emisPlaceStop=true;true;')}
         onRestart={startPlaceFix}
+      />
+      <RosterScreen
+        state={roster}
+        busy={rosterBusy}
+        onClose={() => {
+          if (roster.running) emisRef.current?.injectJavaScript('window.__emisRosterStop=true;true;');
+          if (rosterTimer.current) clearTimeout(rosterTimer.current);
+          setRoster(r => ({ ...r, visible: false, running: false }));
+        }}
+        onReload={loadRoster}
+        onStop={() => emisRef.current?.injectJavaScript('window.__emisRosterStop=true;true;')}
+        onExport={exportRoster}
       />
       <UpdateModal manifest={update} onClose={() => setUpdate(null)} />
       <CompareScreen
