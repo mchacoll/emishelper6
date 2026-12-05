@@ -10,11 +10,11 @@ export type RosterState = { visible: boolean; running: boolean; done?: number; t
 
 export function RosterScreen(props: {
   state: RosterState;
-  busy: '' | 'excel' | 'pdf';
+  busy: '' | 'excel' | 'pdf' | 'word';
   onClose: () => void;
   onReload: () => void;
   onStop: () => void;
-  onExport: (kind: 'excel' | 'pdf', o: RosterOptions) => void;
+  onExport: (kind: 'excel' | 'pdf' | 'word', o: RosterOptions) => void;
 }) {
   const s = props.state;
   const rows = s.rows || [];
@@ -158,7 +158,7 @@ export function RosterScreen(props: {
               </Card>
 
               <Card style={styles.box}>
-                <Title icon="printer-outline" text="إعدادات ورقة A4 (PDF)" />
+                <Title icon="printer-outline" text="إعدادات ورقة A4 (PDF و Word)" />
                 <View style={[styles.chips, { flexWrap: 'nowrap' }]}>
                   <Chip on={!landscape} label="عمودي" onPress={() => setLandscape(false)} wide />
                   <Chip on={landscape} label="أفقي" onPress={() => setLandscape(true)} wide />
@@ -174,6 +174,14 @@ export function RosterScreen(props: {
                 label="إنشاء ومشاركة ملف Excel"
                 onPress={() => props.onExport('excel', opts)}
                 busy={props.busy === 'excel'}
+                disabled={!count || !!props.busy}
+              />
+              <Button
+                kind="soft"
+                icon="microsoft-word"
+                label="إنشاء ومشاركة ملف Word"
+                onPress={() => props.onExport('word', opts)}
+                busy={props.busy === 'word'}
                 disabled={!count || !!props.busy}
               />
               <Button

@@ -14,6 +14,7 @@ import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react
 
 import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/AuditScreen';
 import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/PlaceFixScreen';
+import { rosterDocxBase64 } from './src/docx';
 import { auditFromRows, buildGroups, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
 import { type StatRow, StatsScreen, type StatsState, statsToRows } from './src/StatsScreen';
@@ -114,7 +115,7 @@ function Main() {
   const [moving, setMoving] = useState<number | null>(null);
   const [sharing, setSharing] = useState<number | null>(null);
   const [roster, setRoster] = useState<RosterState>({ visible: false, running: false });
-  const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf'>('');
+  const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf' | 'word'>('');
   const rosterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [placeFix, setPlaceFix] = useState<PlaceFixState>({ visible: false, step: 'site' });
   const placeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1074,7 +1075,7 @@ function Main() {
     fontB64.current = { r: await read(require('./assets/fonts/Cairo-Regular.ttf')), b: await read(require('./assets/fonts/Cairo-Bold.ttf')) };
     return fontB64.current;
   };
-  const exportRoster = async (kind: 'excel' | 'pdf', o: RosterOptions) => {
+  const exportRoster = async (kind: 'excel' | 'pdf' | 'word', o: RosterOptions) => {
     const groups = buildGroups(roster.rows || [], o);
     if (!groups.length) return;
     const school = roster.school || '';
@@ -1086,6 +1087,10 @@ function Main() {
         const uri = (FileSystem.cacheDirectory || '') + fname + '.xlsx';
         await FileSystem.writeAsStringAsync(uri, rosterXlsxBase64(groups, o, school), { encoding: FileSystem.EncodingType.Base64 });
         await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', dialogTitle: fname });
+      } else if (kind === 'word') {
+        const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
+        await FileSystem.writeAsStringAsync(uri, rosterDocxBase64(groups, o, school), { encoding: FileSystem.EncodingType.Base64 });
+        await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: fname });
       } else {
         const f = await loadFontsB64();
         const { uri } = await Print.printToFileAsync({
