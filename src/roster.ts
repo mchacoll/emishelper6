@@ -83,6 +83,26 @@ export function statsFromRows(rows: RosterRow[]) {
   return Object.values(g);
 }
 
+/** (v8.37) مفتاح ترتيب أبجدي عربي من الألف إلى الياء (لا يعتمد على لغة الهاتف):
+    توحيد الهمزات (أ إ آ ← ا، ؤ ← و، ئ ى ← ي)، ة ← ه، حذف الحركات والتطويل، والحروف الفارسية/الكردية.
+    بعد التوحيد يطابق ترتيبُ رموز الحروف ترتيبَ الأبجدية: ا ب ت ث ج ح خ د ذ ر ز س ش ص ض ط ظ ع غ ف ق ك ل م ن ه و ي */
+export const arKey = (s: string) =>
+  String(s || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ؤ/g, 'و')
+    .replace(/[ئىیې]/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[ەھۀ]/g, 'ه')
+    .replace(/[کڪ]/g, 'ك')
+    .replace(/ء/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+export const arCompare = (a: string, b: string) => {
+  const x = arKey(a), y = arKey(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
 const ordOf = (gk: string) => {
   const m = gk.match(/^(\d+)(\D*)$/);
   return m ? (m[2] ? 100 : 0) + Number(m[1]) : 999;
@@ -123,7 +143,7 @@ export function buildGroups(rows: RosterRow[], o: RosterOptions): Group[] {
     const [gb, rb] = b[0].split('|');
     return ordOf(ga) - ordOf(gb) || a[1].room.localeCompare(b[1].room, 'ar') || ra.localeCompare(rb);
   });
-  return groups.map(([, g]) => ({ ...g, rows: g.rows.sort((a, b) => studentName(a, true).localeCompare(studentName(b, true), 'ar')) }));
+  return groups.map(([, g]) => ({ ...g, rows: g.rows.sort((a, b) => arCompare(studentName(a, true), studentName(b, true)) || a.id - b.id) }));
 }
 
 const fieldLabel = (k: FieldKey) => FIELDS.find(f => f.key === k)!.label.replace('المشمولون بالرعاية الاجتماعية', 'الرعاية الاجتماعية');
