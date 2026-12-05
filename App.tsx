@@ -14,7 +14,7 @@ import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react
 
 import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/AuditScreen';
 import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/PlaceFixScreen';
-import { type RosterOptions, buildGroups, rosterHtml, rosterXlsxBase64 } from './src/roster';
+import { auditFromRows, buildGroups, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
 import { type StatRow, StatsScreen, type StatsState, statsToRows } from './src/StatsScreen';
 import { type SiteStudent, TransferScreen, type TransferState } from './src/TransferScreen';
@@ -66,6 +66,8 @@ const K_SEND = 'emis_send_req_v1';
 const K_UPD = 'emis_upd_req_v1';
 const K_BACKUP = 'emis_backup_before_edit_v1';
 const K_AUDIT = 'emis_audit_v1';
+const K_CACHE_APP = 'emis_cache_app_v1'; // (v8.34) نسخة بيانات EMIS لكل مدرسة في الهاتف
+const CACHE_MAX_AGE = 6 * 3600 * 1000;
 // مفاتيح للتطبيق فقط: لا تُمرَّر بين الصفحتين
 const SITE_ONLY = new Set([K_DATA, K_CMD, 'emis_queue_v1', 'emis_sync_v1']);
 const DESKTOP_WIDTH = 1280;
@@ -469,6 +471,7 @@ function Main() {
       }
       logOp(cur.d, cur.id, cur.k, true, 'تعديل');
       emisStale.current = true;
+      refreshCacheSoon(); // (v8.34) تحديث نسخة EMIS في الهاتف بصمت
       toast(`✅ عُدّل ${nm} في EMIS أيضاً`);
     } else {
       const why = (st.miss || []).join('\n') || 'سبب غير معروف';
@@ -542,6 +545,7 @@ function Main() {
       siteRef.current?.injectJavaScript(`window.__emisMark&&window.__emisMark(${JSON.stringify(cur.k)},${JSON.stringify(cur.id)});true;`);
       logOp(cur.d, cur.id, cur.k, true, '');
       emisStale.current = true;
+      refreshCacheSoon(); // (v8.34) تحديث نسخة EMIS في الهاتف بصمت
       toast(`✅ سُجّل ${nm} في EMIS`);
     } else {
       const why = miss.join('، ') || 'لم يُحفظ';
@@ -725,6 +729,7 @@ function Main() {
         case 'act': {
           if (m.ok) return;
           if (m.action === 'roster-school:site') return;
+          if (m.action === 'where:emis') return void onWhere(-1);
           if (m.action === 'roster:emis') {
             if (rosterTimer.current) clearTimeout(rosterTimer.current);
             setRoster(r => ({ ...r, running: false, error: 'سجّل الدخول وافتح «إدارة الطلاب» في EMIS' }));
@@ -806,7 +811,15 @@ function Main() {
             if (m.k === 'emis_stats_v1') return void (str && onStats(str));
             if (m.k === 'emis_move_v1') return void (str && onMoveResult(str));
             if (m.k === 'emis_place_v1') return void (str && onPlace(str));
-            if (m.k === 'emis_roster_v1') return void (str && onRoster(str));
+            if (m.k === 'emis_cache_v1') return void (str && onCache(str));
+            if (m.k === 'emis_where_v1') {
+              try {
+                onWhere(Number(JSON.parse(str || '{}').schoolId) || 0);
+              } catch {
+                /* ignore */
+              }
+              return;
+            }
             if (m.k === K_UPD) return void (str && onUpdRequest(str));
             if (m.k === K_CMP) return void (str && onCompareResult(str));
             if (m.k === K_MARKMANY) return void (str && onMarkManyProgress(str));
@@ -828,7 +841,15 @@ function Main() {
             if (m.k === 'emis_stats_v1') return void (str && onStats(str));
             if (m.k === 'emis_move_v1') return void (str && onMoveResult(str));
             if (m.k === 'emis_place_v1') return void (str && onPlace(str));
-            if (m.k === 'emis_roster_v1') return void (str && onRoster(str));
+            if (m.k === 'emis_cache_v1') return void (str && onCache(str));
+            if (m.k === 'emis_where_v1') {
+              try {
+                onWhere(Number(JSON.parse(str || '{}').schoolId) || 0);
+              } catch {
+                /* ignore */
+              }
+              return;
+            }
             if (m.k === K_EXIST) return void (str && onEmisList(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
@@ -903,33 +924,145 @@ function Main() {
 
   const reload = (p: Pane) => setReloadKey(k => ({ ...k, [p]: k[p] + 1 }));
 
-  /* ===================== كشوفات الطلاب (من EMIS) ===================== */
-  const armRoster = () => {
-    if (rosterTimer.current) clearTimeout(rosterTimer.current);
-    rosterTimer.current = setTimeout(() => setRoster(r => (r.running ? { ...r, running: false, error: 'EMIS لا يرد — سجّل الدخول وافتح «إدارة الطلاب» ثم أعد المحاولة' } : r)), 60000);
+  /* ===================== (v8.34) نسخة EMIS في الهاتف: تُقرأ في الخلفية بصمت، والأدوات تفتح منها فوراً ===================== */
+  type CacheWaiter = { force?: boolean; onProgress?: (done: number, total: number) => void; onDone: (r: { rows?: RosterRow[]; t?: number; error?: string }) => void };
+  const cacheStore = useRef<Record<string, { t: number; rows: RosterRow[] }>>({});
+  const cacheRun = useRef(false);
+  const cacheWaiters = useRef<CacheWaiter[]>([]);
+  const cacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const whereWaiters = useRef<((id: number) => void)[]>([]);
+  const whereTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    AsyncStorage.getItem(K_CACHE_APP)
+      .then(v => {
+        if (v) cacheStore.current = JSON.parse(v) || {};
+      })
+      .catch(() => {});
+  }, []);
+  const flushCache = (r: { rows?: RosterRow[]; t?: number; error?: string }) => {
+    const ws = cacheWaiters.current;
+    cacheWaiters.current = [];
+    ws.forEach(w => w.onDone(r));
   };
-  const loadRoster = () => {
-    setRoster(r => ({ visible: true, running: true, done: 0, total: 0, school: r.school }));
-    armRoster();
-    injectAct('emis', '!!window.__emisRoster&&window.__emisRoster()', 'roster:emis');
-    // اسم المدرسة لرأس الكشف (من موقع الطلاب إن كان مفتوحاً)
-    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
+  const armCache = () => {
+    if (cacheTimer.current) clearTimeout(cacheTimer.current);
+    cacheTimer.current = setTimeout(() => {
+      cacheRun.current = false;
+      flushCache({ error: 'EMIS لا يرد — سجّل الدخول وافتح «إدارة الطلاب» ثم أعد المحاولة' });
+    }, 60000);
   };
-  const openRoster = () => {
-    if (roster.rows?.length) setRoster(r => ({ ...r, visible: true }));
-    else loadRoster();
+  /** أي مدرسة مفتوحة الآن في EMIS (0 = ليست «إدارة الطلاب»، -1 = لا رد) */
+  const whereThen = (cb: (id: number) => void) => {
+    whereWaiters.current.push(cb);
+    if (whereWaiters.current.length > 1) return;
+    if (whereTimer.current) clearTimeout(whereTimer.current);
+    whereTimer.current = setTimeout(() => onWhere(-1), 6000);
+    injectAct('emis', '!!window.__emisWhere&&window.__emisWhere()', 'where:emis');
   };
-  const onRoster = (raw: string) => {
-    let r: Omit<RosterState, 'visible'>;
+  const onWhere = (id: number) => {
+    if (whereTimer.current) clearTimeout(whereTimer.current);
+    const ws = whereWaiters.current;
+    whereWaiters.current = [];
+    ws.forEach(cb => cb(id));
+  };
+  const startCacheRead = () => {
+    if (cacheRun.current) return;
+    cacheRun.current = true;
+    armCache();
+    emisRef.current?.injectJavaScript('window.__emisCache&&window.__emisCache();true;');
+  };
+  /** بيانات EMIS للمدرسة المفتوحة: من الهاتف فوراً، أو قراءة (ظاهرة التقدم) إن لم تكن محفوظة */
+  const withEmisData = (w: CacheWaiter) => {
+    whereThen(id => {
+      if (id <= 0) return w.onDone({ error: id === 0 ? 'افتح «إدارة الطلاب» للمدرسة في EMIS' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' });
+      const c = cacheStore.current[String(id)];
+      if (c && !w.force) return w.onDone({ rows: c.rows, t: c.t });
+      cacheWaiters.current.push(w);
+      startCacheRead();
+    });
+  };
+  /** تحديث صامت في الخلفية (إن كانت النسخة قديمة، أو force بعد تعديل في EMIS) */
+  const refreshCache = (force = false) => {
+    if (cacheRun.current) return;
+    whereThen(id => {
+      if (id <= 0 || cacheRun.current) return;
+      const c = cacheStore.current[String(id)];
+      if (!force && c && Date.now() - c.t < CACHE_MAX_AGE) return;
+      startCacheRead();
+    });
+  };
+  const refreshSoonTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshCacheSoon = () => {
+    if (refreshSoonTimer.current) clearTimeout(refreshSoonTimer.current);
+    refreshSoonTimer.current = setTimeout(() => refreshCache(true), 20000);
+  };
+  const onCache = (raw: string) => {
+    let r: { busy?: boolean; noPage?: boolean; running?: boolean; done?: number; total?: number; rows?: RosterRow[]; error?: string; schoolId?: number; t?: number };
     try {
       r = JSON.parse(raw);
     } catch {
       return;
     }
-    if (r.running) armRoster();
-    else if (rosterTimer.current) clearTimeout(rosterTimer.current);
-    setRoster(x => ({ ...x, ...r, running: !!r.running }));
+    if (r.busy) return armCache(); // قراءة أخرى جارية، ستصل نتيجتها
+    if (r.noPage) {
+      cacheRun.current = false;
+      if (cacheTimer.current) clearTimeout(cacheTimer.current);
+      return flushCache({ error: 'افتح «إدارة الطلاب» للمدرسة في EMIS' });
+    }
+    if (r.running) {
+      armCache();
+      cacheWaiters.current.forEach(w => w.onProgress?.(r.done || 0, r.total || 0));
+      return;
+    }
+    cacheRun.current = false;
+    if (cacheTimer.current) clearTimeout(cacheTimer.current);
+    if (r.error || !r.rows || !r.schoolId) return flushCache({ error: r.error || 'تعذّرت القراءة' });
+    const t = Date.now();
+    cacheStore.current = { ...cacheStore.current, [String(r.schoolId)]: { t, rows: r.rows } };
+    // نحتفظ بآخر 8 مدارس فقط
+    const keys = Object.keys(cacheStore.current).sort((a, b) => cacheStore.current[b].t - cacheStore.current[a].t);
+    for (const k of keys.slice(8)) delete cacheStore.current[k];
+    AsyncStorage.setItem(K_CACHE_APP, JSON.stringify(cacheStore.current)).catch(() => {});
+    flushCache({ rows: r.rows, t });
   };
+  // تحديث صامت: بعد التشغيل، وعند الرجوع للتطبيق، وكل 30 دقيقة
+  const refreshCacheRef = useRef(refreshCache);
+  refreshCacheRef.current = refreshCache;
+  useEffect(() => {
+    if (!ready) return;
+    const t1 = setTimeout(() => refreshCacheRef.current(false), 20000);
+    const iv = setInterval(() => refreshCacheRef.current(false), 30 * 60 * 1000);
+    const sub = AppState.addEventListener('change', st => {
+      if (st === 'active') setTimeout(() => refreshCacheRef.current(false), 5000);
+    });
+    return () => {
+      clearTimeout(t1);
+      clearInterval(iv);
+      sub.remove();
+    };
+  }, [ready]);
+
+  /* ===================== كشوفات الطلاب (من EMIS) ===================== */
+  const armRoster = () => {
+    if (rosterTimer.current) clearTimeout(rosterTimer.current);
+    rosterTimer.current = setTimeout(() => setRoster(r => (r.running ? { ...r, running: false, error: 'EMIS لا يرد — سجّل الدخول وافتح «إدارة الطلاب» ثم أعد المحاولة' } : r)), 60000);
+  };
+  const loadRoster = (force = false) => {
+    setRoster(r => ({ visible: true, running: true, done: 0, total: 0, school: r.school }));
+    // اسم المدرسة لرأس الكشف (من موقع الطلاب إن كان مفتوحاً)
+    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
+    withEmisData({
+      force,
+      onProgress: (done, total) => setRoster(r => ({ ...r, running: true, done, total })),
+      onDone: res =>
+        setRoster(r =>
+          res.error
+            ? { ...r, running: false, error: res.error }
+            : { ...r, running: false, error: undefined, rows: res.rows, cachedAt: res.t, failed: (res.rows || []).filter(x => x.failed).length },
+        ),
+    });
+  };
+  const openRoster = () => loadRoster(false);
   const fontB64 = useRef<{ r: string; b: string } | null>(null);
   const loadFontsB64 = async () => {
     if (fontB64.current) return fontB64.current;
@@ -1007,9 +1140,23 @@ function Main() {
   const startAudit = (source: 'site' | 'emis') => {
     setAudit({ visible: true, running: true, source, done: 0, total: 0 });
     armAuditTimer();
-    if (source === 'site') injectAct('site', '!!window.__emisAuditSite&&window.__emisAuditSite()', 'audit:site');
-    else injectAct('emis', '!!window.__emisAudit&&window.__emisAudit()', 'audit:emis');
+    if (source === 'site') return void injectAct('site', '!!window.__emisAuditSite&&window.__emisAuditSite()', 'audit:site');
+    // EMIS: من نسخة الهاتف فوراً (أو قراءة إن لم تكن محفوظة)
+    if (auditTimer.current) clearTimeout(auditTimer.current);
+    withEmisData({
+      force: auditForce.current,
+      onProgress: (done, total) => setAudit(a => (a.source === 'emis' ? { ...a, running: true, done, total } : a)),
+      onDone: res =>
+        setAudit(a => {
+          if (a.source !== 'emis') return a;
+          if (res.error) return { ...a, running: false, error: res.error };
+          const rows = res.rows || [];
+          return { ...a, running: false, error: undefined, rows: auditFromRows(rows), done: rows.length, total: rows.length, failed: rows.filter(x => x.failed).length, cachedAt: res.t };
+        }),
+    });
+    auditForce.current = false;
   };
+  const auditForce = useRef(false);
   const onAudit = (raw: string) => {
     let r: Omit<AuditState, 'visible'>;
     try {
@@ -1046,6 +1193,7 @@ function Main() {
     setFixing(null);
     if (!r.ok) return void Alert.alert('لم يُصحَّح', r.error || 'سبب غير معروف');
     toast('✅ تم التصحيح');
+    refreshCacheSoon();
     setAudit(a => ({
       ...a,
       rows: (a.rows || []).map(x =>
@@ -1063,8 +1211,15 @@ function Main() {
   const startStats = () => {
     setStats({ visible: true, site: { running: true }, emis: { running: true } });
     injectAct('site', '!!window.__emisSiteStats&&window.__emisSiteStats()', 'stats:site');
-    injectAct('emis', '!!window.__emisStats&&window.__emisStats()', 'stats:emis');
+    withEmisData({
+      force: statsForce.current,
+      onProgress: (done, total) => setStats(x => ({ ...x, emis: { running: true, done, total } })),
+      onDone: res =>
+        setStats(x => ({ ...x, emis: res.error ? { running: false, error: res.error } : { running: false, groups: statsFromRows(res.rows || []) } })),
+    });
+    statsForce.current = false;
   };
+  const statsForce = useRef(false);
   const onStats = (raw: string) => {
     let r: { source: 'site' | 'emis'; school?: string } & StatsState['site'];
     try {
@@ -1161,6 +1316,7 @@ function Main() {
     }
     setPlaceFix(p => ({ ...p, step: 'done', ok: r.ok, total: r.total, failed: r.failed, stopped: r.stopped, error: r.error }));
     emisStale.current = true;
+    refreshCacheSoon(); // (v8.34) تحديث نسخة EMIS في الهاتف بصمت
   };
   const applyPlaceFix = () => {
     const list: PlaceChange[] = placeFix.changes || [];
@@ -1262,6 +1418,7 @@ function Main() {
       }
       m.emisMoved = true;
       emisStale.current = true;
+      refreshCacheSoon(); // (v8.34) تحديث نسخة EMIS في الهاتف بصمت
       siteMove();
       return;
     }
@@ -1517,7 +1674,10 @@ function Main() {
           setAudit(a => ({ ...a, visible: false, running: false }));
         }}
         onStop={() => emisRef.current?.injectJavaScript('window.__emisAuditStop=true;true;')}
-        onRestart={() => startAudit(audit.source)}
+        onRestart={() => {
+          auditForce.current = true;
+          startAudit(audit.source);
+        }}
         onExport={exportAudit}
         fixing={fixing}
         onFix={fixAudit}
@@ -1528,7 +1688,10 @@ function Main() {
           if (stats.emis.running) emisRef.current?.injectJavaScript('window.__emisStatsStop=true;true;');
           setStats(x => ({ ...x, visible: false }));
         }}
-        onRefresh={startStats}
+        onRefresh={() => {
+          statsForce.current = true;
+          startStats();
+        }}
         onExport={exportStats}
       />
       <TransferScreen
@@ -1557,7 +1720,7 @@ function Main() {
           if (rosterTimer.current) clearTimeout(rosterTimer.current);
           setRoster(r => ({ ...r, visible: false, running: false }));
         }}
-        onReload={loadRoster}
+        onReload={() => loadRoster(true)}
         onStop={() => emisRef.current?.injectJavaScript('window.__emisRosterStop=true;true;')}
         onExport={exportRoster}
       />

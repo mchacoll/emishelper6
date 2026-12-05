@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { agoText } from './roster';
 import { colors, fonts, radius, ROW, themed } from './theme';
 import { Button, Icon, IconButton, T } from './ui';
 
@@ -28,6 +29,7 @@ export type AuditState = {
   failed?: number;
   stopped?: boolean;
   error?: string;
+  cachedAt?: number; // (v8.34) وقت نسخة EMIS المحفوظة في الهاتف
 };
 
 type Filter = 'all' | 'phone' | 'card';
@@ -143,6 +145,7 @@ export function AuditScreen(props: {
                 <T style={{ fontSize: 12, color: colors.muted }}>
                   {site ? 'موقع الطلاب: ' : 'EMIS: '}فُحص {s.done} من {s.total} طالب{s.failed ? ` · تعذّرت قراءة ${s.failed}` : ''}
                   {s.stopped ? ' · أُوقف قبل النهاية' : ''}
+                  {s.cachedAt ? ` · بيانات EMIS محدَّثة ${agoText(s.cachedAt)} (↻ للتحديث)` : ''}
                 </T>
                 <View style={[styles.row, { gap: 6 }]}>
                   <Chip on={filter === 'all'} label={`الكل (${all.length})`} color={colors.navy} onPress={() => setFilter('all')} />

@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { buildGroups, FIELDS, type FieldKey, gradesOf, type RosterOptions, type RosterRow, type Scope } from './roster';
+import { agoText, buildGroups, FIELDS, type FieldKey, gradesOf, type RosterOptions, type RosterRow, type Scope } from './roster';
 import { colors, radius, ROW, themed } from './theme';
 import { Button, Card, Icon, IconButton, type IconName, T } from './ui';
 
-export type RosterState = { visible: boolean; running: boolean; done?: number; total?: number; rows?: RosterRow[]; failed?: number; error?: string; school?: string };
+export type RosterState = { visible: boolean; running: boolean; done?: number; total?: number; rows?: RosterRow[]; failed?: number; error?: string; school?: string; cachedAt?: number };
 
 export function RosterScreen(props: {
   state: RosterState;
@@ -79,6 +79,9 @@ export function RosterScreen(props: {
                     {rows.length} طالباً · ترتيب أبجدي · ورق A4 · من اليمين إلى اليسار
                     {s.failed ? ` · تعذّرت قراءة ${s.failed}` : ''}
                   </T>
+                  {s.cachedAt ? (
+                    <T style={{ color: colors.gold, fontSize: 11 }}>بيانات EMIS محدَّثة {agoText(s.cachedAt)} · ↻ للتحديث الآن</T>
+                  ) : null}
                 </View>
               </View>
 

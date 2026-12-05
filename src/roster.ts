@@ -16,6 +16,7 @@ export type RosterRow = {
   mother?: string;
   gender?: string;
   idNumber?: string;
+  idType?: number;
   phone?: string;
   dob?: string;
   address?: string;
@@ -36,8 +37,51 @@ export const FIELDS: { key: FieldKey; label: string; icon: string }[] = [
 ];
 
 export type Scope = 'room' | 'grade' | 'school';
+
+/** «قبل 5 دقائق» */
+export function agoText(t?: number) {
+  if (!t) return '';
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 1) return 'الآن';
+  if (m < 60) return `قبل ${m} دقيقة`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `قبل ${h} ساعة` : `قبل ${Math.round(h / 24)} يوم`;
+}
 export type RosterOptions = { scope: Scope; gk: string; rk: string; fields: FieldKey[]; fourPart: boolean; landscape: boolean };
 export type Group = { stage: string; room: string; rows: RosterRow[] };
+
+const digits = (v?: string) =>
+  String(v || '')
+    .replace(/[\u0660-\u0669]/g, x => String(x.charCodeAt(0) - 0x660))
+    .replace(/[\u06F0-\u06F9]/g, x => String(x.charCodeAt(0) - 0x6f0))
+    .replace(/\D/g, '');
+
+/** (v8.34) كشف الهاتف والبطاقة من نسخة EMIS المحفوظة في الهاتف */
+export function auditFromRows(rows: RosterRow[]) {
+  const out = [];
+  for (const r of rows) {
+    if (r.failed) continue;
+    const pd = digits(r.phone), idd = digits(r.idNumber);
+    const badPhone = pd.length < 11;
+    const badCard = r.idType === 12 && idd.length < 12;
+    if (badPhone || badCard)
+      out.push({ id: r.id, name: studentName(r, true), stage: r.stage, room: r.room, phone: r.phone || '', phoneLen: pd.length, badPhone, idNumber: r.idNumber || '', idLen: idd.length, badCard });
+  }
+  return out;
+}
+
+/** (v8.34) إحصاء EMIS (صف + شعبة، ذكور/إناث) من النسخة المحفوظة */
+export function statsFromRows(rows: RosterRow[]) {
+  const g: Record<string, { key: string; grade: string; room: string; m: number; f: number; u: number }> = {};
+  for (const r of rows) {
+    const k = r.gk + '|' + r.rk;
+    const x = g[k] || (g[k] = { key: k, grade: r.stage || '—', room: r.room || '', m: 0, f: 0, u: 0 });
+    if (r.gender === 'm') x.m++;
+    else if (r.gender === 'f') x.f++;
+    else x.u++;
+  }
+  return Object.values(g);
+}
 
 const ordOf = (gk: string) => {
   const m = gk.match(/^(\d+)(\D*)$/);

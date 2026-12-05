@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         مساعد EMIS – تعبئة تلقائية (v8.33.0)
+// @name         مساعد EMIS – تعبئة تلقائية (v8.34.0)
 // @namespace    emis-helper
-// @version      8.33.0
+// @version      8.34.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -316,7 +316,7 @@
     ui.dir = 'rtl';
 
     const head = mk('div', 'display:flex;justify-content:space-between;align-items:center;gap:8px');
-    head.appendChild(mk('b', 'font-size:13.5px;', title + ' v8.33.0'));
+    head.appendChild(mk('b', 'font-size:13.5px;', title + ' v8.34.0'));
     const minBtn = mk('button',
       'background:none;border:0;color:#fff;font-size:22px;' +
       'min-width:32px;min-height:32px;cursor:pointer;padding:0;line-height:1;', '−');
@@ -3763,14 +3763,19 @@
     window.__emisPlaceApply = list => { placeApplyApi(list || []); return true; };
 
     /* (v8.33) كشوفات الطلاب: بيانات كل طالب من EMIS (قراءة فقط) لكشوف Excel / PDF */
+    /* (v8.34) نفس القراءة تعمل أيضاً في الخلفية بصمت (key = emis_cache_v1) فيحفظها التطبيق في الهاتف،
+       فتفتح الكشوفات وكشف الهاتف والبطاقة والإحصاء فوراً بدون فحص ظاهر */
     let rosterBusy = false;
-    async function rosterApi() {
-      if (rosterBusy) return;
+    async function rosterApi(key) {
+      key = key || 'emis_roster_v1';
+      const sm0 = location.pathname.match(/schools\/(\d+)/);
+      if (rosterBusy) { gmSet(key, JSON.stringify({ busy: true, t: Date.now() })); return; }
+      if (!sm0 && key === 'emis_cache_v1') { gmSet(key, JSON.stringify({ noPage: true, t: Date.now() })); return; }
       rosterBusy = true;
       window.__emisRosterStop = false;
-      const out = o => gmSet('emis_roster_v1', JSON.stringify({ ...o, t: Date.now() }));
+      const out = o => gmSet(key, JSON.stringify({ ...o, schoolId: sm0 ? +sm0[1] : 0, t: Date.now() }));
       try {
-        const sm = location.pathname.match(/schools\/(\d+)/);
+        const sm = sm0;
         if (!sm) throw new Error('افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
         out({ running: true, done: 0, total: 0 });
         const list = [];
@@ -3808,6 +3813,7 @@
                 mother: J(st.motherName, st.mothersFatherName, st.mothersGrandFatherName),
                 gender: genderKey(st.gender),
                 idNumber: txt(st.identification && st.identification.idNumber),
+                idType: Number(st.identification && st.identification.idType) || 0,
                 phone,
                 dob: dOnly(st.dateOfBirth),
                 address: [a.town, a.area, a.quarter, a.street, a.closestLocation].map(v => clean(String(v ?? ''))).filter(v => v && !/^[0٠\-.]+$/.test(v)).join('، '),
@@ -3829,7 +3835,10 @@
         out({ running: false, error: (e && e.message) || String(e) });
       } finally { rosterBusy = false; }
     }
-    window.__emisRoster = () => { rosterApi(); return true; };
+    window.__emisRoster = () => { rosterApi('emis_roster_v1'); return true; };
+    window.__emisCache = () => { rosterApi('emis_cache_v1'); return true; };
+    // (v8.34) أي مدرسة مفتوحة الآن في EMIS (0 = ليست صفحة «إدارة الطلاب» لمدرسة)
+    window.__emisWhere = () => { const m = location.pathname.match(/schools\/(\d+)/); gmSet('emis_where_v1', JSON.stringify({ schoolId: m ? +m[1] : 0, t: Date.now() })); return true; };
 
     const api = createBar('مساعد EMIS',
       ui => guarded(ui, async () => {
