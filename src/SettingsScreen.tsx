@@ -3,6 +3,7 @@ import { Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { normalizedSchools, normUrl, type SchoolRule, type Settings } from './settings';
+import { CHANGELOG } from './changelog';
 import { colors, fonts, radius, ROW, themed } from './theme';
 import { Button, Card, Icon, IconButton, SectionTitle, SettingRow, T } from './ui';
 
@@ -38,6 +39,7 @@ export function SettingsScreen(props: {
   versionText: string;
 }) {
   const [d, setD] = useState(props.settings);
+  const [showNews, setShowNews] = useState(false);
   useEffect(() => {
     if (props.visible) setD(props.settings);
   }, [props.visible, props.settings]);
@@ -208,6 +210,7 @@ export function SettingsScreen(props: {
             {props.owner ? (
               <Button kind="soft" icon="cloud-download-outline" label="التحقق من التحديث" onPress={props.onCheckUpdate} compact />
             ) : null}
+            <Button kind="ghost" icon="star-four-points-outline" label="ما الجديد في التحديثات" onPress={() => setShowNews(true)} compact />
             <Button
               kind="ghost"
               icon="share-variant"
@@ -238,6 +241,31 @@ export function SettingsScreen(props: {
         </ScrollView>
         <SchoolEditor value={editing} onSave={putRule} onClose={() => setEditing(null)} />
       </SafeAreaView>
+      {/* (v8.42) ما الجديد: سجل التحديثات */}
+      <Modal visible={showNews} animationType="slide" onRequestClose={() => setShowNews(false)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.header }} edges={['top', 'bottom']}>
+          <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8, padding: 10 }}>
+            <IconButton icon="close" onPress={() => setShowNews(false)} accessibilityLabel="إغلاق" />
+            <T bold style={{ color: '#fff', fontSize: 17, flex: 1 }}>ما الجديد في التحديثات</T>
+          </View>
+          <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: 30 }}>
+            {CHANGELOG.map((c, i) => (
+              <Card key={c.v} style={{ padding: 12, gap: 6, borderColor: i === 0 ? colors.gold : colors.border }}>
+                <T bold style={{ fontSize: 14, color: i === 0 ? colors.gold : colors.navy }}>
+                  الإصدار {c.v}
+                  {i === 0 ? ' · الأحدث' : ''}
+                </T>
+                {c.items.map(t => (
+                  <View key={t} style={{ flexDirection: ROW, gap: 6, alignItems: 'flex-start' }}>
+                    <Icon name="check-circle" size={15} color={colors.green} />
+                    <T style={{ flex: 1, fontSize: 13, lineHeight: 21 }}>{t}</T>
+                  </View>
+                ))}
+              </Card>
+            ))}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
     </Modal>
   );
 }
