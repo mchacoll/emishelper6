@@ -86,12 +86,19 @@ export function base64(b: Uint8Array): string {
 /* ---------- WordprocessingML ---------- */
 export const x = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const FONT = 'Arial';
-const run = (t: string, o: { b?: boolean; sz?: number; color?: string } = {}) =>
-  `<w:r><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>${o.b ? '<w:b/><w:bCs/>' : ''}${o.color ? `<w:color w:val="${o.color}"/>` : ''}<w:sz w:val="${o.sz ?? 20}"/><w:szCs w:val="${o.sz ?? 20}"/><w:rtl/></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`;
+// (v8.40) الأرقام والتواريخ تُكتب من اليسار إلى اليمين (بدون w:rtl) حتى لا يعكس Word ترتيبها — كما في PDF
+const isNumText = (t: string) => /^[\d\s\-/.:+]+$/.test(t.trim()) && /\d/.test(t);
+const run = (t: string, o: { b?: boolean; sz?: number; color?: string; ltr?: boolean } = {}) => {
+  const ltr = o.ltr ?? isNumText(t);
+  return `<w:r><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/>${o.b ? '<w:b/><w:bCs/>' : ''}${o.color ? `<w:color w:val="${o.color}"/>` : ''}<w:sz w:val="${o.sz ?? 20}"/><w:szCs w:val="${o.sz ?? 20}"/>${ltr ? '' : '<w:rtl/>'}<w:lang w:val="en-US" w:bidi="ar-IQ"/></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`;
+};
+// في فقرة من اليمين إلى اليسار يفسّر Word «right/left» نسبةً لاتجاه النص؛ لذا لا نكتب المحاذاة لليمين أصلاً
+// (البداية في فقرة RTL = اليمين تلقائياً)، ونكتب «center» فقط
+const jcXml = (jc?: string) => (jc === 'center' ? '<w:jc w:val="center"/>' : '');
 const para = (inner: string, o: { jc?: 'center' | 'left' | 'right'; shd?: string; after?: number; before?: number; pageBreak?: boolean } = {}) =>
-  `<w:p><w:pPr>${o.pageBreak ? '<w:pageBreakBefore/>' : ''}<w:bidi/>${o.shd ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.shd}"/>` : ''}<w:spacing w:before="${o.before ?? 0}" w:after="${o.after ?? 60}"/><w:jc w:val="${o.jc ?? 'right'}"/></w:pPr>${inner}</w:p>`;
+  `<w:p><w:pPr>${o.pageBreak ? '<w:pageBreakBefore/>' : ''}${o.shd ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.shd}"/>` : ''}<w:bidi/><w:spacing w:before="${o.before ?? 0}" w:after="${o.after ?? 60}"/>${jcXml(o.jc)}</w:pPr>${inner}</w:p>`;
 const cell = (inner: string, w: number, o: { fill?: string; nowrap?: boolean; jc?: 'center' | 'right' } = {}) =>
-  `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : ''}${o.nowrap ? '<w:noWrap/>' : ''}<w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:bidi/><w:spacing w:before="20" w:after="20"/><w:jc w:val="${o.jc ?? 'right'}"/></w:pPr>${inner}</w:p></w:tc>`;
+  `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : ''}${o.nowrap ? '<w:noWrap/>' : ''}<w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:bidi/><w:spacing w:before="20" w:after="20"/>${jcXml(o.jc)}</w:pPr>${inner}</w:p></w:tc>`;
 
 const NUM: FieldKey[] = ['idNumber', 'phone', 'dob'];
 const label = (k: FieldKey) => FIELDS.find(f => f.key === k)!.label.replace('المشمولون بالرعاية الاجتماعية', 'الرعاية الاجتماعية');
@@ -100,19 +107,25 @@ const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+// افتراضيات المستند: عربي من اليمين إلى اليسار بخط Arial
+const STYLES_XML =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+  '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:sz w:val="20"/><w:szCs w:val="20"/><w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="ar-IQ"/></w:rPr></w:rPrDefault>' +
+  '<w:pPrDefault><w:pPr><w:bidi/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
+  '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:bidi/></w:pPr><w:rPr><w:rtl/></w:rPr></w:style>' +
+  '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:bidiVisual/><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>' +
+  '</w:styles>';
+const SETTINGS_XML =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:defaultTabStop w:val="720"/><w:characterSpacingControl w:val="doNotCompress"/><w:themeFontLang w:val="en-US" w:bidi="ar-IQ"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>';
+
 export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: string): string {
-  // (v8.39) أفقي تلقائياً إن لم تتسع الأعمدة عمودياً (مثل PDF)
-  const o = { ...o0, landscape: needsLandscape(groups, o0) };
-  // عرض الصفحة المتاح بوحدة twips (A4: 11906 × 16838، الهوامش 567 = 1سم)
-  const pageW = o.landscape ? 16838 : 11906;
-  const pageH = o.landscape ? 11906 : 16838;
   const margin = 567;
-  const usable = pageW - margin * 2;
   const all = groups.flatMap(g => g.rows);
-  const order = ['n', 'name', ...o.fields] as string[];
+  const order = ['n', 'name', ...o0.fields] as string[];
   const FLEX = ['name', 'mother', 'address', 'living'];
-  const per = (k: string) => (k === 'n' || NUM.includes(k as FieldKey) ? 6.0 : k === 'name' ? 5.7 : 5.5); // twips لكل حرف × حجم الخط (نصف نقطة)
-  const textOf = (k: string, r: RosterRow, i: number) => (k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o.fourPart) : String(r[k as FieldKey] ?? ''));
+  // twips لكل حرف × حجم الخط (نصف نقطة) — تقدير متحفّظ (أعرض من Arial) حتى لا يلتف النص في أي برنامج
+  const per = (k: string) => (k === 'n' || NUM.includes(k as FieldKey) ? 6.0 : k === 'name' ? 6.8 : 6.5);
+  const textOf = (k: string, r: RosterRow, i: number) => (k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o0.fourPart) : String(r[k as FieldKey] ?? ''));
   const p90 = (arr: number[]) => {
     const a = [...arr].sort((x2, y) => x2 - y);
     return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * 0.9))] : 3;
@@ -122,12 +135,19 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
     const l = all.map((r, i) => [...textOf(k, r, i)].length);
     len[k] = Math.max(k === 'n' ? 2 : 3, FLEX.includes(k) ? p90(l) : Math.max(0, ...l));
     // العمود لا يضيق عن أطول كلمة في عنوانه (فلا تنكسر الكلمة في رأس الجدول)
+    // أطول كلمة في العنوان (العنوان بخط أصغر 85%) — فلا تنكسر الكلمة في رأس الجدول
     const hw = Math.max(...(k === 'n' ? ['ت'] : k === 'name' ? ['اسم', 'الطالب'] : label(k as FieldKey).split(/\s+/)).map(w => [...w].length));
-    len[k] = Math.max(len[k], Math.ceil(hw * 1.05));
+    len[k] = Math.max(len[k], Math.ceil(hw * 0.85));
   }
   const need = (k: string, size: number) => Math.ceil(len[k] * per(k) * size + 200);
-  let sz = 20; // 10pt
   const total = (size: number) => order.reduce((a, k) => a + need(k, size), 0);
+  // (v8.40) أفقي تلقائياً إن لم تتسع الأعمدة عمودياً بخط 7.5pt (بتقدير Word المتحفّظ)، أو إن اختاره المستخدم / احتاجه PDF
+  const o = { ...o0, landscape: needsLandscape(groups, o0) || total(15) > 11906 - margin * 2 };
+  // عرض الصفحة المتاح بوحدة twips (A4: 11906 × 16838، الهوامش 567 = 1سم)
+  const pageW = o.landscape ? 16838 : 11906;
+  const pageH = o.landscape ? 11906 : 16838;
+  const usable = pageW - margin * 2;
+  let sz = 20; // 10pt
   while (sz > 14 && total(sz) > usable) sz -= 1;
   const widths: Record<string, number> = {};
   for (const k of order) widths[k] = need(k, sz);
@@ -170,7 +190,7 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
         );
       const hdr =
         `<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>` +
-        ['ت', 'اسم الطالب', ...o.fields.map(label)].map((h, i) => cell(run(h, { b: true, sz, color: 'FFFFFF' }), widths[order[i]], { fill: NAVY, jc: 'center' })).join('') +
+        ['ت', 'اسم الطالب', ...o.fields.map(label)].map((h, i) => cell(run(h, { b: true, sz: Math.max(14, Math.round(sz * 0.85)), color: 'FFFFFF' }), widths[order[i]], { fill: NAVY, jc: 'center' })).join('') +
         `</w:tr>`;
       const rows = g.rows
         .map((r, i) => {
@@ -193,7 +213,7 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
           return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.join('')}</w:tr>`;
         })
         .join('');
-      const table = `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${usable}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${border}<w:tblCellMar><w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${order.map(k => `<w:gridCol w:w="${widths[k]}"/>`).join('')}</w:tblGrid>${hdr}${rows}</w:tbl>`;
+      const table = `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${usable}" w:type="dxa"/>${border}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${order.map(k => `<w:gridCol w:w="${widths[k]}"/>`).join('')}</w:tblGrid>${hdr}${rows}</w:tbl>`;
       // خانات التوقيع
       const sw = Math.floor(usable / 4);
       const sign =
@@ -211,13 +231,19 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
   const files = [
     {
       name: '[Content_Types].xml',
-      data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+      data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>',
     },
     {
       name: '_rels/.rels',
       data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
     },
     { name: 'word/document.xml', data: document },
+    {
+      name: 'word/_rels/document.xml.rels',
+      data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>',
+    },
+    { name: 'word/styles.xml', data: STYLES_XML },
+    { name: 'word/settings.xml', data: SETTINGS_XML },
   ];
   return base64(zipStored(files));
 }

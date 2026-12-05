@@ -15,9 +15,10 @@ export const fitSz = (text: string, widthTw: number, base: number, min = 12) => 
   const fit = Math.floor((widthTw - 230) / (len * perChar));
   return Math.max(min, Math.min(base, fit));
 };
+// (v8.40) الأرقام (الترقيم، الرموز، السنة، الأعداد) بدون w:rtl حتى لا يعكس Word ترتيبها
 const run = (t: string, sz = 24) =>
   t
-    ? `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial" /><w:b /><w:bCs /><w:sz w:val="${sz}" /><w:szCs w:val="${sz}" /><w:rtl /><w:lang w:bidi="ar-IQ" /></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`
+    ? `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial" /><w:b /><w:bCs /><w:sz w:val="${sz}" /><w:szCs w:val="${sz}" />${/^[\d\s\-/.:]+$/.test(t.trim()) ? '' : '<w:rtl />'}<w:lang w:bidi="ar-IQ" /></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`
     : '';
 
 const genderCode = (g?: string) => (g === 'm' ? '1' : g === 'f' ? '2' : '');
