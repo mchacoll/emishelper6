@@ -1,6 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
-import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Asset } from 'expo-asset';
 import { useFonts } from 'expo-font';
@@ -25,7 +24,7 @@ import { type SiteStudent, TransferScreen, type TransferState } from './src/Tran
 import { PreviewModal, type Preview, type PreviewRow } from './src/PreviewModal';
 import { buildInjection, desktopViewportJs, hostOf, parseBridgeMessage, remoteSetJs, syncAndBootJs } from './src/bridge';
 import { type CmpItem, type CompareState, CompareScreen } from './src/CompareScreen';
-import { parseGeneric, toXlsxBase64 } from './src/excel';
+import { toXlsxBase64 } from './src/excel';
 import { type ExcelData } from './src/ExcelScreen';
 import { Onboarding } from './src/Onboarding';
 import { type Op, OpsScreen, opsToRows } from './src/OpsScreen';
