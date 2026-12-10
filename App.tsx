@@ -932,7 +932,8 @@ function Main() {
   const reload = (p: Pane) => setReloadKey(k => ({ ...k, [p]: k[p] + 1 }));
 
   /* ===================== (v8.34) نسخة EMIS في الهاتف: تُقرأ في الخلفية بصمت، والأدوات تفتح منها فوراً ===================== */
-  type CacheWaiter = { force?: boolean; onProgress?: (done: number, total: number) => void; onDone: (r: { rows?: RosterRow[]; t?: number; error?: string }) => void };
+  // live: يعرض النسخة المحفوظة فوراً ثم يزامن الطلاب الجدد ويعيد النتيجة · quick: مزامنة سريعة (الجدد فقط)
+  type CacheWaiter = { force?: boolean; live?: boolean; quick?: boolean; onSync?: (on: boolean) => void; onProgress?: (done: number, total: number) => void; onDone: (r: { rows?: RosterRow[]; t?: number; error?: string }) => void };
   const cacheStore = useRef<Record<string, { t: number; rows: RosterRow[] }>>({});
   const cacheRun = useRef(false);
   const cacheWaiters = useRef<CacheWaiter[]>([]);
@@ -972,20 +973,34 @@ function Main() {
     whereWaiters.current = [];
     ws.forEach(cb => cb(id));
   };
-  const startCacheRead = () => {
+  const startCacheRead = (quick = false) => {
     if (cacheRun.current) return;
     cacheRun.current = true;
     armCache();
-    emisRef.current?.injectJavaScript('window.__emisCache&&window.__emisCache();true;');
+    emisRef.current?.injectJavaScript(
+      quick ? 'var f=window.__emisCacheQuick||window.__emisCache;f&&f();true;' : 'window.__emisCache&&window.__emisCache();true;',
+    );
   };
   /** بيانات EMIS للمدرسة المفتوحة: من الهاتف فوراً، أو قراءة (ظاهرة التقدم) إن لم تكن محفوظة */
   const withEmisData = (w: CacheWaiter) => {
     whereThen(id => {
       if (id <= 0) return w.onDone({ error: id === 0 ? 'افتح «إدارة الطلاب» للمدرسة في EMIS' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' });
       const c = cacheStore.current[String(id)];
-      if (c && !w.force) return w.onDone({ rows: c.rows, t: c.t });
+      if (c && !w.force) {
+        w.onDone({ rows: c.rows, t: c.t });
+        if (!w.live) return;
+        // (v8.45) مزامنة سريعة في الخلفية: الطلاب الجدد يظهرون دون انتظار
+        w.onSync?.(true);
+        cacheWaiters.current.push({
+          onDone: res => {
+            w.onSync?.(false);
+            if (!res.error) w.onDone(res);
+          },
+        });
+        return startCacheRead(true);
+      }
       cacheWaiters.current.push(w);
-      startCacheRead();
+      startCacheRead(!!w.quick && !!c);
     });
   };
   /** تحديث صامت في الخلفية (إن كانت النسخة قديمة، أو force بعد تعديل في EMIS) */
@@ -1055,11 +1070,14 @@ function Main() {
     rosterTimer.current = setTimeout(() => setRoster(r => (r.running ? { ...r, running: false, error: 'EMIS لا يرد — سجّل الدخول وافتح «إدارة الطلاب» ثم أعد المحاولة' } : r)), 60000);
   };
   const loadRoster = (force = false) => {
-    setRoster(r => ({ visible: true, running: true, done: 0, total: 0, school: r.school }));
+    setRoster(r => ({ visible: true, running: true, done: 0, total: 0, school: r.school, syncing: false }));
     // اسم المدرسة لرأس الكشف (من موقع الطلاب إن كان مفتوحاً)
     injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
     withEmisData({
       force,
+      quick: true,
+      live: true,
+      onSync: on => setRoster(r => ({ ...r, syncing: on })),
       onProgress: (done, total) => setRoster(r => ({ ...r, running: true, done, total })),
       onDone: res =>
         setRoster(r =>
@@ -1251,6 +1269,8 @@ function Main() {
     if (auditTimer.current) clearTimeout(auditTimer.current);
     withEmisData({
       force: auditForce.current,
+      quick: true,
+      live: true,
       onProgress: (done, total) => setAudit(a => (a.source === 'emis' ? { ...a, running: true, done, total } : a)),
       onDone: res =>
         setAudit(a => {
@@ -1319,6 +1339,9 @@ function Main() {
     injectAct('site', '!!window.__emisSiteStats&&window.__emisSiteStats()', 'stats:site');
     withEmisData({
       force: statsForce.current,
+      quick: true,
+      live: true,
+      onSync: on => setStats(x => ({ ...x, syncing: on })),
       onProgress: (done, total) => setStats(x => ({ ...x, emis: { running: true, done, total } })),
       onDone: res =>
         setStats(x => ({ ...x, emis: res.error ? { running: false, error: res.error } : { running: false, groups: statsFromRows(res.rows || []) } })),

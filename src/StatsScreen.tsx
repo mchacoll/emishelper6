@@ -2,12 +2,12 @@ import { ActivityIndicator, Modal, ScrollView, StyleSheet, View } from 'react-na
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, radius, ROW, themed } from './theme';
-import { Button, Icon, IconButton, T } from './ui';
+import { Button, Icon, IconButton, SyncButton, T } from './ui';
 
 /** مجموعة: صف + شعبة، ذكور/إناث/غير محدد */
 export type StatGroup = { key: string; grade: string; room: string; m: number; f: number; u: number };
 export type StatSide = { running: boolean; done?: number; total?: number; groups?: StatGroup[]; error?: string; stopped?: boolean };
-export type StatsState = { visible: boolean; site: StatSide; emis: StatSide; school?: string };
+export type StatsState = { visible: boolean; site: StatSide; emis: StatSide; school?: string; syncing?: boolean };
 
 export type StatRow = { key: string; grade: string; room: string; site?: StatGroup; emis?: StatGroup };
 
@@ -102,7 +102,7 @@ export function StatsScreen(props: { state: StatsState; onClose: () => void; onR
             </T>
             {s.school ? <T style={{ color: 'rgba(255,255,255,0.75)', fontSize: 12 }}>{s.school}</T> : null}
           </View>
-          {!busy ? <IconButton icon="refresh" onPress={props.onRefresh} accessibilityLabel="تحديث" /> : null}
+          {!busy ? <SyncButton syncing={!!s.syncing} onPress={props.onRefresh} /> : null}
         </View>
         <View style={{ flex: 1, backgroundColor: colors.bg }}>
           <View style={{ padding: 12, gap: 6 }}>

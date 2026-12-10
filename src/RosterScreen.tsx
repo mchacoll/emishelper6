@@ -4,9 +4,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { agoText, buildGroups, FIELDS, type FieldKey, gradesOf, type RosterOptions, type RosterRow, type Scope } from './roster';
 import { colors, radius, ROW, themed } from './theme';
-import { Button, Card, Icon, IconButton, type IconName, T } from './ui';
+import { Button, Card, Icon, IconButton, type IconName, SyncButton, T } from './ui';
 
-export type RosterState = { visible: boolean; running: boolean; done?: number; total?: number; rows?: RosterRow[]; failed?: number; error?: string; school?: string; cachedAt?: number };
+export type RosterState = { visible: boolean; running: boolean; done?: number; total?: number; rows?: RosterRow[]; failed?: number; error?: string; school?: string; cachedAt?: number; syncing?: boolean };
 
 export function RosterScreen(props: {
   state: RosterState;
@@ -47,7 +47,7 @@ export function RosterScreen(props: {
           <T bold style={{ color: '#fff', fontSize: 17, flex: 1 }}>
             كشوفات الطلاب
           </T>
-          {!s.running && rows.length ? <IconButton icon="refresh" onPress={props.onReload} accessibilityLabel="تحديث البيانات" /> : null}
+          {!s.running && rows.length ? <SyncButton syncing={!!s.syncing} onPress={props.onReload} /> : null}
         </View>
         <View style={{ flex: 1, backgroundColor: colors.bg }}>
           {s.running || s.error ? (
@@ -81,7 +81,9 @@ export function RosterScreen(props: {
                     {s.failed ? ` · تعذّرت قراءة ${s.failed}` : ''}
                   </T>
                   {s.cachedAt ? (
-                    <T style={{ color: colors.gold, fontSize: 11 }}>بيانات EMIS محدَّثة {agoText(s.cachedAt)} · ↻ للتحديث الآن</T>
+                    <T style={{ color: colors.gold, fontSize: 11 }}>
+                      {s.syncing ? 'جارٍ مزامنة الطلاب الجدد من EMIS…' : `بيانات EMIS محدَّثة ${agoText(s.cachedAt)} · «مزامنة» لجلب الجدد الآن`}
+                    </T>
                   ) : null}
                 </View>
               </View>

@@ -220,3 +220,27 @@ const styles = themed(() =>
   },
   }),
 );
+
+/** (v8.45) زر «مزامنة» واضح في رأس الكشوف والإحصاء: يجلب الطلاب الجدد من EMIS */
+export function SyncButton({ onPress, syncing }: { onPress: () => void; syncing?: boolean }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={syncing}
+      accessibilityLabel="مزامنة مع EMIS"
+      style={({ pressed }) => ({
+        flexDirection: ROW,
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 12,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: colors.gold,
+        opacity: pressed || syncing ? 0.7 : 1,
+      })}
+    >
+      {syncing ? <ActivityIndicator size="small" color="#0F2A3D" /> : <MaterialCommunityIcons name="sync" size={18} color="#0F2A3D" />}
+      <T bold style={{ color: '#0F2A3D', fontSize: 13 }}>{syncing ? 'مزامنة…' : 'مزامنة'}</T>
+    </Pressable>
+  );
+}
