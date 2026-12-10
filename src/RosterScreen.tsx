@@ -178,20 +178,12 @@ export function RosterScreen(props: {
                   <Chip on={landscape} label="أفقي" onPress={() => setLandscape(true)} wide />
                 </View>
                 <T style={{ fontSize: 11, color: colors.muted, lineHeight: 18 }}>
-                  الأفقي أنسب عند اختيار حقول كثيرة (العنوان واسم الأم). في PDF تبدأ كل شعبة بصفحة جديدة ويتكرر رأس الجدول في كل صفحة؛ وفي Excel ورقة لكل شعبة.
+                  الأفقي أنسب عند اختيار حقول كثيرة (العنوان واسم الأم). في PDF تبدأ كل شعبة بصفحة جديدة ويتكرر رأس الجدول في كل صفحة.
                 </T>
               </Card>
 
               <Button
                 kind="primary"
-                icon="microsoft-excel"
-                label="إنشاء ومشاركة ملف Excel"
-                onPress={() => props.onExport('excel', opts)}
-                busy={props.busy === 'excel'}
-                disabled={!count || !!props.busy}
-              />
-              <Button
-                kind="soft"
                 icon="microsoft-word"
                 label="إنشاء ومشاركة ملف Word"
                 onPress={() => props.onExport('word', opts)}

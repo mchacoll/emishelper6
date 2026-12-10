@@ -8,7 +8,7 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { StatusBar } from 'expo-status-bar';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, Pressable, Share, StyleSheet, ToastAndroid, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Pressable, Share, StyleSheet, ToastAndroid, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 
@@ -26,7 +26,7 @@ import { PreviewModal, type Preview, type PreviewRow } from './src/PreviewModal'
 import { buildInjection, desktopViewportJs, hostOf, parseBridgeMessage, remoteSetJs, syncAndBootJs } from './src/bridge';
 import { type CmpItem, type CompareState, CompareScreen } from './src/CompareScreen';
 import { parseGeneric, toXlsxBase64 } from './src/excel';
-import { type ExcelData, ExcelScreen } from './src/ExcelScreen';
+import { type ExcelData } from './src/ExcelScreen';
 import { Onboarding } from './src/Onboarding';
 import { type Op, OpsScreen, opsToRows } from './src/OpsScreen';
 import { DEFAULT_SETTINGS, normalizedSchools, normUrl, type Settings } from './src/settings';
@@ -103,9 +103,8 @@ function Main() {
   const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   // (v8.24) وضع النهار/الليل: يُضبط قبل رسم أي شاشة في هذه الدورة
-  const sysScheme = useColorScheme();
-  const dark = settings.theme === 'dark' || (settings.theme !== 'light' && sysScheme === 'dark');
-  setThemeName(dark ? 'dark' : 'light');
+  // (v8.46) الوضع الليلي محذوف: المظهر نهاري دائماً
+  setThemeName('light');
   const [active, setActive] = useState<Tab>('site');
   const [showSettings, setShowSettings] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
@@ -666,41 +665,7 @@ function Main() {
     }
   };
 
-  /* ===================== Excel: تعبئة أي نموذج في EMIS ===================== */
-  const pickExcel = async () => {
-    let res: DocumentPicker.DocumentPickerResult;
-    try {
-      res = await DocumentPicker.getDocumentAsync({
-        type: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel', 'text/csv', 'text/comma-separated-values', 'application/octet-stream'],
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
-    } catch {
-      toast('تعذّر فتح الملفات');
-      return;
-    }
-    if (res.canceled || !res.assets?.[0]) return;
-    const f = res.assets[0];
-    try {
-      const isCsv = /\.csv$/i.test(f.name || '') || /csv/i.test(f.mimeType || '');
-      const g = parseGeneric(
-        isCsv ? { text: await FileSystem.readAsStringAsync(f.uri) } : { base64: await FileSystem.readAsStringAsync(f.uri, { encoding: FileSystem.EncodingType.Base64 }) },
-      );
-      setExcel(() => ({ fileName: f.name || 'ملف', sheet: g.sheet, headers: g.headers, rows: g.rows.slice(0, 5000), status: {}, selected: 0 }));
-      toast(`قُرئ ${g.rows.length} صف من «${f.name}»`);
-    } catch (e) {
-      Alert.alert('تعذّرت قراءة الملف', (e as Error)?.message || '');
-    }
-  };
-  const fillExcelRow = (i: number) => {
-    const d = excelRef.current;
-    if (!d || !d.rows[i]) return;
-    const pairs = d.headers.map((h, j) => [h, d.rows[i][j] || '']).filter(([h, v]) => h && v);
-    setExcelBusy(true);
-    if (settingsRef.current.autoSwitch) setActive('emis');
-    injectAct('emis', '!!window.__emisFillGeneric&&(window.__emisFillGeneric(' + JSON.stringify(pairs) + ',' + i + '),true)', 'generic:emis');
-    setTimeout(() => setExcelBusy(false), 120000);
-  };
+  /* (v8.46) خيار Excel محذوف */
   const onGenericStatus = (raw: string) => {
     let r: { ok: number; miss: string[]; fail: string[]; row: number };
     try {
@@ -1645,7 +1610,6 @@ function Main() {
       <View style={styles.header}>
         <View style={styles.segment}>
           <Seg icon="school-outline" label="الطلاب" on={active === 'site' || (split && active !== 'excel')} onPress={() => setActive('site')} />
-          <Seg icon="file-excel" label="Excel" on={active === 'excel'} onPress={() => setActive('excel')} />
           <Seg icon="bank-outline" label="EMIS" on={active === 'emis' && !split} onPress={() => {
             if (emisStale.current) {
               emisStale.current = false;
@@ -1668,12 +1632,6 @@ function Main() {
           <IconButton icon="download" bg={colors.gold} color={colors.navy} onPress={() => setUpdate(pendingUpdate)} accessibilityLabel="تحديث جديد" />
         ) : null}
         <IconButton icon="toolbox-outline" color={colors.gold} onPress={() => setShowTools(true)} accessibilityLabel="الأدوات" />
-        <IconButton
-          icon={dark ? 'white-balance-sunny' : 'weather-night'}
-          color={colors.gold}
-          onPress={() => saveSettings({ ...settings, theme: dark ? 'light' : 'dark' })}
-          accessibilityLabel={dark ? 'الوضع النهاري' : 'الوضع الليلي'}
-        />
         <IconButton icon="cog-outline" onPress={() => setShowSettings(true)} accessibilityLabel="الإعدادات" />
       </View>
 
@@ -1684,23 +1642,6 @@ function Main() {
           {renderPane('emis')}
         </View>
 
-        {active === 'excel' ? (
-          <SafeAreaView edges={['bottom']} style={[styles.stacked, { zIndex: 20, elevation: 20, backgroundColor: colors.bg }]}>
-            <ExcelScreen
-              data={excel}
-              busy={excelBusy}
-              onPick={pickExcel}
-              onSelect={i => setExcel(d => (d ? { ...d, selected: i } : d))}
-              onFill={fillExcelRow}
-              onClear={() =>
-                Alert.alert('إزالة الملف', 'إزالة ملف Excel من التطبيق؟', [
-                  { text: 'إلغاء', style: 'cancel' },
-                  { text: 'إزالة', style: 'destructive', onPress: () => setExcel(() => null) },
-                ])
-              }
-            />
-          </SafeAreaView>
-        ) : null}
 
         {/* شريط صغير أثناء الفحص/الإرسال */}
         {busyText ? (

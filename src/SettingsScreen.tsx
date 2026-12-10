@@ -68,29 +68,6 @@ export function SettingsScreen(props: {
           </T>
         </View>
         <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16, gap: 8, paddingBottom: 40 }}>
-          <SectionTitle>المظهر</SectionTitle>
-          <Card style={{ padding: 12 }}>
-            <View style={{ flexDirection: ROW, gap: 8 }}>
-              {(
-                [
-                  ['auto', 'theme-light-dark', 'حسب الهاتف'],
-                  ['light', 'white-balance-sunny', 'نهاري'],
-                  ['dark', 'weather-night', 'ليلي'],
-                ] as const
-              ).map(([k, ic, label]) => {
-                const on = props.theme === k;
-                return (
-                  <Pressable key={k} onPress={() => props.onTheme(k)} style={[styles.modeChip, on && styles.modeChipOn, { flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 6 }]}>
-                    <Icon name={ic} size={16} color={on ? '#fff' : colors.muted} />
-                    <T bold style={{ fontSize: 13, color: on ? '#fff' : colors.text }}>
-                      {label}
-                    </T>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </Card>
-
           <SectionTitle>طريقة العمل</SectionTitle>
           <Card>
             <SettingRow
