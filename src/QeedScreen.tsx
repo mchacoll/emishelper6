@@ -1,8 +1,8 @@
 /* (v8.47) شاشة «سجل الدرجات — المتوسطة والثانوية»: ملفات رقم القيد + اختيار الصف والشعبة + كشف الاختلاف */
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import type { QeedEntry, QeedVariant } from './qeed';
+import { QEED_COLORS, type QeedEntry, type QeedStyle, type QeedVariant } from './qeed';
 import { gradesOf, type RosterRow } from './roster';
 import { colors, radius, ROW, themed } from './theme';
 import { Button, Card, Icon, IconButton, SectionTitle, T } from './ui';
@@ -15,6 +15,7 @@ export type QeedState = {
   rows: RosterRow[];
   entries: QeedEntry[];
   busy: boolean;
+  style: QeedStyle;
   report?: { title: string; text: string; counts: { name: number; room: number; noQeed: number; notInEmis: number } };
 };
 
@@ -25,6 +26,7 @@ export function QeedScreen(props: {
   onClear: () => void;
   onMake: (gk: string, rk: string | null) => void;
   onShareReport: () => void;
+  onStyle: (s: QeedStyle) => void;
 }) {
   const s = props.state;
   const rows = s.rows.filter(r => !r.failed);
@@ -61,6 +63,29 @@ export function QeedScreen(props: {
             <View style={{ flexDirection: ROW, gap: 8 }}>
               <Button kind="primary" icon="file-word-outline" label="استيراد ملفات القيد" onPress={props.onImport} disabled={s.busy} style={{ flex: 1 }} compact />
               {s.entries.length ? <Button kind="soft" icon="delete-outline" label="حذف" onPress={props.onClear} disabled={s.busy} compact /> : null}
+            </View>
+          </Card>
+
+          <SectionTitle>شكل الكتابة</SectionTitle>
+          <Card style={{ padding: 12, gap: 10 }}>
+            <T style={{ fontSize: 12, color: colors.muted }}>لون الاسم والمواليد والصف ورقم القيد ورقم الصفحة:</T>
+            <View style={styles.chips}>
+              {QEED_COLORS.map(c => {
+                const on = s.style.color === c.hex;
+                return (
+                  <Pressable key={c.hex} onPress={() => props.onStyle({ ...s.style, color: c.hex })} style={[styles.colorChip, on && { borderColor: colors.navy, borderWidth: 2 }]}>
+                    <View style={[styles.dot, { backgroundColor: '#' + c.hex }]}>{on ? <Icon name="check" size={14} color="#fff" /> : null}</View>
+                    <T bold={on} style={{ fontSize: 12.5, color: '#' + c.hex }}>{c.label}</T>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8 }}>
+              <T bold style={{ flex: 1, fontSize: 13 }}>خط عريض (Bold)</T>
+              <Switch value={s.style.bold} onValueChange={v => props.onStyle({ ...s.style, bold: v })} trackColor={{ true: colors.navy, false: colors.border }} />
+            </View>
+            <View style={styles.preview}>
+              <T style={{ fontSize: 14, color: '#' + s.style.color, fontWeight: s.style.bold ? '800' : '400' }}>اسم الطالب : احمد محمد علي حسين</T>
             </View>
           </Card>
 
@@ -145,6 +170,9 @@ const styles = themed(() =>
     chips: { flexDirection: ROW, flexWrap: 'wrap', gap: 8 },
     chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg },
     chipGold: { backgroundColor: colors.gold, borderColor: colors.gold },
+    colorChip: { flexDirection: ROW, alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg },
+    dot: { width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+    preview: { padding: 10, borderRadius: radius.md, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border },
     reportBox: { marginTop: 4, padding: 10, borderRadius: radius.md, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border },
   }),
 );

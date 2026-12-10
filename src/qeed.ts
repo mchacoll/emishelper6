@@ -188,8 +188,29 @@ const PAGE_BREAK = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" 
  * grade = كل طلاب الصف مرتبين (orderGrade) — منه رقم الصفحة
  * pick = الطلاب المطلوب طباعتهم (شعبة واحدة أو الصف كله)
  */
-export function qeedDocxBase64(variant: QeedVariant, grade: RosterRow[], pick: Set<number>, rep: QeedReport, school: string, classOf: (r: RosterRow) => string): string {
+export type QeedStyle = { color: string; bold: boolean };
+export const QEED_COLORS: { hex: string; label: string }[] = [
+  { hex: '000000', label: 'أسود' },
+  { hex: '1F3A93', label: 'أزرق' },
+  { hex: '0F3B57', label: 'كحلي' },
+  { hex: 'C00000', label: 'أحمر' },
+  { hex: '1E7B34', label: 'أخضر' },
+  { hex: '6A1B9A', label: 'بنفسجي' },
+  { hex: '8B5A00', label: 'بني' },
+];
+
+export function qeedDocxBase64(
+  variant: QeedVariant,
+  grade: RosterRow[],
+  pick: Set<number>,
+  rep: QeedReport,
+  school: string,
+  classOf: (r: RosterRow) => string,
+  style: QeedStyle = { color: '000000', bold: true },
+): string {
   const pages: string[] = [];
+  const B = style.bold ? '<w:b/><w:bCs/>' : '<w:b w:val="false"/><w:bCs w:val="false"/>';
+  const C = /^[0-9A-F]{6}$/i.test(style.color) && style.color !== '000000' ? `<w:color w:val="${style.color}"/>` : '';
   grade.forEach((r, i) => {
     if (!pick.has(r.id)) return;
     const m = rep.matches.get(r.id);
@@ -199,8 +220,10 @@ export function qeedDocxBase64(variant: QeedVariant, grade: RosterRow[], pick: S
       .replace('{{DOB}}', x(dobText(r.dob)))
       .replace('{{CLASS}}', x(classOf(r)))
       .replace('{{QEED}}', x(m?.entry?.qeed || ''))
-      .replace('{{PRINCIPAL}}', variant === 'azadi' ? 'حسين يحيى محمد' : '....................')
-      .replace('{{DOCPR}}', String(pages.length + 1));
+      .replace('{{PRINCIPAL}}', '') // (v8.49) بدون اسم المدير: «مدير المدرسة» فقط
+      .replace('{{DOCPR}}', String(pages.length + 1))
+      .split('{{B}}{{C}}')
+      .join(B + C);
     if (variant === 'generic') p = p.replace(/<w:r><w:drawing>[\s\S]*?<\/w:drawing><\/w:r>/, '');
     pages.push(p);
   });

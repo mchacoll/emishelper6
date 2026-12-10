@@ -17,7 +17,7 @@ import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/Plac
 import { rosterDocxBase64 } from './src/docx';
 import { form6DocxBase64, sixthGrade } from './src/form6';
 import { gradeSheetDocxBase64, type SheetKind, sheetGrades } from './src/gradesheets';
-import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedVariant, reportText } from './src/qeed';
+import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { SheetPicker, type ToolKey, ToolsScreen } from './src/ToolsScreen';
 import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows } from './src/roster';
@@ -59,6 +59,7 @@ const K_STORE = 'gm_store_v1';
 const K_DONE_APP = 'app_done_keys_v1'; // الطلاب الذين سُجّلوا في EMIS (للتنبيه من التكرار)
 const K_EXCEL_APP = 'app_excel_v1';
 const K_OPS_APP = 'app_ops_v1'; // سجل العمليات
+const K_QEED_STYLE = 'app_qeed_style_v1'; // (v8.49) لون الكتابة والخط العريض في سجل الدرجات
 const K_QEED_APP = 'app_qeed_v1'; // (v8.47) أرقام القيد لكل مدرسة (من ملفات المدرسة، في الهاتف فقط)
 // مفاتيح السكربت
 const K_DATA = 'emis_student_v2';
@@ -122,7 +123,12 @@ function Main() {
   const [showTools, setShowTools] = useState(false);
   const [sheetPick, setSheetPick] = useState<{ kind: SheetKind; options: { key: string; label: string; count: number }[]; rows: RosterRow[] } | null>(null);
   const [sheetBusy, setSheetBusy] = useState(false);
-  const [qeed, setQeed] = useState<QeedState>({ visible: false, variant: 'generic', loading: false, rows: [], entries: [], busy: false });
+  const [qeed, setQeed] = useState<QeedState>({ visible: false, variant: 'generic', loading: false, rows: [], entries: [], busy: false, style: { color: '000000', bold: true } });
+  useEffect(() => {
+    AsyncStorage.getItem(K_QEED_STYLE)
+      .then(v => v && setQeed(q => ({ ...q, style: { ...q.style, ...JSON.parse(v) } })))
+      .catch(() => {});
+  }, []);
   const qeedSchool = useRef(0);
   const [roster, setRoster] = useState<RosterState>({ visible: false, running: false });
   const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf' | 'word' | 'form6'>('');
@@ -1137,7 +1143,7 @@ function Main() {
     }
   };
   const openQeed = (variant: QeedVariant) => {
-    setQeed({ visible: true, variant, loading: true, rows: [], entries: [], busy: false });
+    setQeed(q => ({ visible: true, variant, loading: true, rows: [], entries: [], busy: false, style: q.style }));
     injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
     whereThen(async id => {
       qeedSchool.current = id;
@@ -1207,7 +1213,7 @@ function Main() {
     setTimeout(async () => {
       try {
         const school = q.variant === 'azadi' ? 'متوسطة ئازادي للبنين' : roster.school || '';
-        const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, r => [r.stage, r.room].filter(Boolean).join(' / '));
+        const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, r => [r.stage, r.room].filter(Boolean).join(' / '), q.style);
         const fname = ('سجل الدرجات - ' + title).replace(/[\\/:*?"<>|]+/g, ' ');
         const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
         await FileSystem.writeAsStringAsync(uri, b64, { encoding: FileSystem.EncodingType.Base64 });
@@ -1929,6 +1935,10 @@ function Main() {
         onImport={importQeed}
         onClear={clearQeed}
         onMake={makeQeed}
+        onStyle={st => {
+          setQeed(q => ({ ...q, style: st }));
+          AsyncStorage.setItem(K_QEED_STYLE, JSON.stringify(st)).catch(() => {});
+        }}
         onShareReport={() => qeed.report && Share.share({ message: qeed.report.text }).catch(() => {})}
       />
       <SheetPicker
