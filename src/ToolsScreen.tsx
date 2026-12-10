@@ -15,7 +15,9 @@ export type ToolKey =
   | 'compare'
   | 'transfer'
   | 'placeFix'
-  | 'ops';
+  | 'ops'
+  | 'qeedAzadi'
+  | 'qeedGeneric';
 
 /** (v8.43) شاشة «الأدوات»: كل الأدوات في مكان واحد، مجمّعة */
 export function ToolsScreen(props: { visible: boolean; onClose: () => void; onTool: (k: ToolKey) => void; opsCount: number }) {
@@ -47,6 +49,12 @@ export function ToolsScreen(props: { visible: boolean; onClose: () => void; onTo
             <Item k="form6" gold icon="file-document-edit-outline" title="استمارة السادس الابتدائي — الامتحانات العامة" sub="قائمة التلاميذ المشاركين: الاسم الرباعي، الجنس، الديانة، الجنسية، التولد، اسم الأم" />
             <Item k="sheet56" gold icon="table-edit" title="قوائم درجات الامتحانات الشهرية" sub="الخامس والسادس الابتدائي — لكل شعبة: الأسماء الثلاثية والدرجات فارغة" />
             <Item k="sheet14" gold icon="notebook-edit-outline" title="سجل درجات الصفوف الأولية" sub="الأول إلى الرابع الابتدائي — لكل شعبة: الأسماء الثلاثية وعدد المشتركين" />
+          </Card>
+
+          <SectionTitle>المتوسطة والثانوية (Word)</SectionTitle>
+          <Card>
+            <Item k="qeedAzadi" gold icon="book-account-outline" title="سجل الدرجات — متوسطة ئازادي" sub="صفحة لكل طالب بالشعار: الاسم الرباعي والمواليد من EMIS، ورقم القيد، ورقم الصفحة، مع كشف الاختلاف" />
+            <Item k="qeedGeneric" icon="book-open-page-variant-outline" title="سجل الدرجات — المتوسطة والثانوية" sub="نفس السجل لأي متوسطة أو ثانوية، بدون شعار" />
           </Card>
 
           <SectionTitle>الكشوف والتقارير</SectionTitle>

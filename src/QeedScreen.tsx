@@ -1,0 +1,150 @@
+/* (v8.47) شاشة «سجل الدرجات — المتوسطة والثانوية»: ملفات رقم القيد + اختيار الصف والشعبة + كشف الاختلاف */
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import type { QeedEntry, QeedVariant } from './qeed';
+import { gradesOf, type RosterRow } from './roster';
+import { colors, radius, ROW, themed } from './theme';
+import { Button, Card, Icon, IconButton, SectionTitle, T } from './ui';
+
+export type QeedState = {
+  visible: boolean;
+  variant: QeedVariant;
+  loading: boolean;
+  error?: string;
+  rows: RosterRow[];
+  entries: QeedEntry[];
+  busy: boolean;
+  report?: { title: string; text: string; counts: { name: number; room: number; noQeed: number; notInEmis: number } };
+};
+
+export function QeedScreen(props: {
+  state: QeedState;
+  onClose: () => void;
+  onImport: () => void;
+  onClear: () => void;
+  onMake: (gk: string, rk: string | null) => void;
+  onShareReport: () => void;
+}) {
+  const s = props.state;
+  const rows = s.rows.filter(r => !r.failed);
+  const grades = gradesOf(rows);
+  const byRoom = new Map<string, number>();
+  s.entries.forEach(e => byRoom.set(e.room || '—', (byRoom.get(e.room || '—') || 0) + 1));
+  const title = s.variant === 'azadi' ? 'سجل الدرجات — متوسطة ئازادي' : 'سجل الدرجات — المتوسطة والثانوية';
+  const c = s.report?.counts;
+  return (
+    <Modal visible={s.visible} animationType="slide" onRequestClose={props.onClose}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.header }} edges={['top', 'bottom']}>
+        <View style={styles.head}>
+          <IconButton icon="close" onPress={props.onClose} accessibilityLabel="إغلاق" />
+          <T bold style={{ color: '#fff', fontSize: 16, flex: 1 }} numberOfLines={1}>
+            {title}
+          </T>
+          <Icon name="book-account-outline" size={24} color={colors.gold} />
+        </View>
+        <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 14, gap: 8, paddingBottom: 30 }}>
+          <T style={{ fontSize: 12, color: colors.muted, lineHeight: 19 }}>
+            صفحة لكل طالب: الاسم الرباعي والمواليد والصف والشعبة من EMIS، ورقم القيد من ملفات القيد. رقم الصفحة متسلسل في الصف كله من أول اسم في الشعبة أ إلى آخر شعبة.
+          </T>
+
+          <SectionTitle>ملفات رقم القيد</SectionTitle>
+          <Card style={{ padding: 12, gap: 8 }}>
+            {s.entries.length ? (
+              <T bold style={{ fontSize: 13 }}>
+                محمّل: {s.entries.length} طالباً ({[...byRoom.entries()].map(([r, n]) => `${r} ${n}`).join(' ، ')})
+              </T>
+            ) : (
+              <T style={{ fontSize: 13, color: colors.red }}>لم تُستورد ملفات القيد بعد — اختر ملفات Word (ملف لكل شعبة، يمكن اختيارها معاً).</T>
+            )}
+            <T style={{ fontSize: 11, color: colors.muted }}>الملفات تبقى في هاتفك فقط ولا تُرفع إلى أي مكان. استيراد ملف شعبة جديد يستبدل نفس الشعبة فقط.</T>
+            <View style={{ flexDirection: ROW, gap: 8 }}>
+              <Button kind="primary" icon="file-word-outline" label="استيراد ملفات القيد" onPress={props.onImport} disabled={s.busy} style={{ flex: 1 }} compact />
+              {s.entries.length ? <Button kind="soft" icon="delete-outline" label="حذف" onPress={props.onClear} disabled={s.busy} compact /> : null}
+            </View>
+          </Card>
+
+          <SectionTitle>اختر الصف والشعبة (من EMIS)</SectionTitle>
+          {s.loading ? (
+            <Card style={{ padding: 20, alignItems: 'center', gap: 8 }}>
+              <ActivityIndicator color={colors.navy} />
+              <T style={{ fontSize: 12, color: colors.muted }}>جارٍ قراءة EMIS…</T>
+            </Card>
+          ) : s.error ? (
+            <Card style={{ padding: 14 }}>
+              <T style={{ color: colors.red }}>{s.error}</T>
+            </Card>
+          ) : (
+            grades.map(g => {
+              const n = rows.filter(r => r.gk === g.gk).length;
+              return (
+                <Card key={g.gk} style={{ padding: 12, gap: 8 }}>
+                  <T bold style={{ fontSize: 14 }}>
+                    {g.stage} <T style={{ fontSize: 12, color: colors.muted }}>({n} طالباً)</T>
+                  </T>
+                  <View style={styles.chips}>
+                    <Chip gold label="كل الشعب" disabled={s.busy} onPress={() => props.onMake(g.gk, null)} />
+                    {g.rooms.map(rm => (
+                      <Chip key={rm.rk} label={`الشعبة ${rm.room}`} disabled={s.busy} onPress={() => props.onMake(g.gk, rm.rk)} />
+                    ))}
+                  </View>
+                </Card>
+              );
+            })
+          )}
+
+          {s.busy ? (
+            <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8, padding: 8 }}>
+              <ActivityIndicator color={colors.navy} />
+              <T style={{ fontSize: 13 }}>جارٍ إنشاء ملف Word…</T>
+            </View>
+          ) : null}
+
+          {s.report && c ? (
+            <>
+              <SectionTitle>كشف الاختلاف — {s.report.title}</SectionTitle>
+              <Card style={{ padding: 12, gap: 6 }}>
+                <Count label="اختلاف في الاسم" n={c.name} />
+                <Count label="اختلاف في الشعبة" n={c.room} />
+                <Count label="في EMIS بدون رقم قيد" n={c.noQeed} />
+                <Count label="في ملف القيد وغير موجود في EMIS" n={c.notInEmis} />
+                <View style={styles.reportBox}>
+                  <T style={{ fontSize: 12, lineHeight: 20 }}>{s.report.text}</T>
+                </View>
+                <Button kind="soft" icon="share-variant" label="مشاركة كشف الاختلاف" onPress={props.onShareReport} compact />
+              </Card>
+            </>
+          ) : null}
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function Chip({ label, onPress, gold, disabled }: { label: string; onPress: () => void; gold?: boolean; disabled?: boolean }) {
+  return (
+    <Pressable disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.chip, gold && styles.chipGold, (pressed || disabled) && { opacity: 0.6 }]}>
+      <T bold style={{ fontSize: 13, color: gold ? '#0F2A3D' : colors.navy }}>{label}</T>
+    </Pressable>
+  );
+}
+
+function Count({ label, n }: { label: string; n: number }) {
+  return (
+    <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8 }}>
+      <Icon name={n ? 'alert-circle-outline' : 'check-circle-outline'} size={18} color={n ? colors.red : colors.green} />
+      <T style={{ flex: 1, fontSize: 13 }}>{label}</T>
+      <T bold style={{ fontSize: 13, color: n ? colors.red : colors.green }}>{n}</T>
+    </View>
+  );
+}
+
+const styles = themed(() =>
+  StyleSheet.create({
+    head: { flexDirection: ROW, alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 10 },
+    chips: { flexDirection: ROW, flexWrap: 'wrap', gap: 8 },
+    chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg },
+    chipGold: { backgroundColor: colors.gold, borderColor: colors.gold },
+    reportBox: { marginTop: 4, padding: 10, borderRadius: radius.md, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border },
+  }),
+);

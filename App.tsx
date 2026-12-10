@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
+import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Asset } from 'expo-asset';
 import { useFonts } from 'expo-font';
@@ -16,6 +17,8 @@ import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/Plac
 import { rosterDocxBase64 } from './src/docx';
 import { form6DocxBase64, sixthGrade } from './src/form6';
 import { gradeSheetDocxBase64, type SheetKind, sheetGrades } from './src/gradesheets';
+import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedVariant, reportText } from './src/qeed';
+import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { SheetPicker, type ToolKey, ToolsScreen } from './src/ToolsScreen';
 import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
@@ -56,6 +59,7 @@ const K_STORE = 'gm_store_v1';
 const K_DONE_APP = 'app_done_keys_v1'; // الطلاب الذين سُجّلوا في EMIS (للتنبيه من التكرار)
 const K_EXCEL_APP = 'app_excel_v1';
 const K_OPS_APP = 'app_ops_v1'; // سجل العمليات
+const K_QEED_APP = 'app_qeed_v1'; // (v8.47) أرقام القيد لكل مدرسة (من ملفات المدرسة، في الهاتف فقط)
 // مفاتيح السكربت
 const K_DATA = 'emis_student_v2';
 const K_CMD = 'emis_cmd_v2';
@@ -118,6 +122,8 @@ function Main() {
   const [showTools, setShowTools] = useState(false);
   const [sheetPick, setSheetPick] = useState<{ kind: SheetKind; options: { key: string; label: string; count: number }[]; rows: RosterRow[] } | null>(null);
   const [sheetBusy, setSheetBusy] = useState(false);
+  const [qeed, setQeed] = useState<QeedState>({ visible: false, variant: 'generic', loading: false, rows: [], entries: [], busy: false });
+  const qeedSchool = useRef(0);
   const [roster, setRoster] = useState<RosterState>({ visible: false, running: false });
   const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf' | 'word' | 'form6'>('');
   const rosterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1107,6 +1113,119 @@ function Main() {
     else if (k === 'transfer') loadTransfer();
     else if (k === 'placeFix') startPlaceFix();
     else if (k === 'ops') setShowOps(true);
+    else if (k === 'qeedAzadi') openQeed('azadi');
+    else if (k === 'qeedGeneric') openQeed('generic');
+  };
+
+  /* ===================== (v8.47) سجل الدرجات للمتوسطة والثانوية (صفحة لكل طالب) ===================== */
+  const qeedLoad = async (id: number): Promise<QeedEntry[]> => {
+    try {
+      const all = JSON.parse((await AsyncStorage.getItem(K_QEED_APP)) || '{}') || {};
+      return all[String(id)] || [];
+    } catch {
+      return [];
+    }
+  };
+  const qeedSave = async (id: number, entries: QeedEntry[]) => {
+    try {
+      const all = JSON.parse((await AsyncStorage.getItem(K_QEED_APP)) || '{}') || {};
+      if (entries.length) all[String(id)] = entries;
+      else delete all[String(id)];
+      await AsyncStorage.setItem(K_QEED_APP, JSON.stringify(all));
+    } catch {
+      /* ignore */
+    }
+  };
+  const openQeed = (variant: QeedVariant) => {
+    setQeed({ visible: true, variant, loading: true, rows: [], entries: [], busy: false });
+    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
+    whereThen(async id => {
+      qeedSchool.current = id;
+      const entries = id > 0 ? await qeedLoad(id) : [];
+      setQeed(q => ({ ...q, entries }));
+      withEmisData({
+        onDone: res =>
+          setQeed(q => (res.error ? { ...q, loading: false, error: res.error } : { ...q, loading: false, error: undefined, rows: res.rows || [] })),
+      });
+    });
+  };
+  const importQeed = async () => {
+    if (qeedSchool.current <= 0) return void Alert.alert('ملفات القيد', 'افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
+    let res: DocumentPicker.DocumentPickerResult;
+    try {
+      res = await DocumentPicker.getDocumentAsync({
+        type: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/octet-stream'],
+        copyToCacheDirectory: true,
+        multiple: true,
+      });
+    } catch {
+      return void toast('تعذّر فتح الملفات');
+    }
+    if (res.canceled || !res.assets?.length) return;
+    const got: QeedEntry[] = [];
+    const bad: string[] = [];
+    for (const f of res.assets) {
+      try {
+        got.push(...parseQeedDocx(await FileSystem.readAsStringAsync(f.uri, { encoding: FileSystem.EncodingType.Base64 }), f.name || ''));
+      } catch (e) {
+        bad.push(`${f.name}: ${(e as Error)?.message || ''}`);
+      }
+    }
+    if (got.length) {
+      const rooms = new Set(got.map(e => e.room));
+      const entries = [...qeed.entries.filter(e => !rooms.has(e.room)), ...got];
+      await qeedSave(qeedSchool.current, entries);
+      setQeed(q => ({ ...q, entries, report: undefined }));
+      toast(`استُورد ${got.length} رقم قيد`);
+    }
+    if (bad.length) Alert.alert('ملفات لم تُقرأ', bad.join('\n'));
+  };
+  const clearQeed = () =>
+    Alert.alert('حذف أرقام القيد', 'حذف أرقام القيد المستوردة لهذه المدرسة من الهاتف؟', [
+      { text: 'إلغاء', style: 'cancel' },
+      {
+        text: 'حذف',
+        style: 'destructive',
+        onPress: () => {
+          qeedSave(qeedSchool.current, []);
+          setQeed(q => ({ ...q, entries: [], report: undefined }));
+        },
+      },
+    ]);
+  const makeQeed = (gk: string, rk: string | null) => {
+    const q = qeed;
+    const all = q.rows.filter(r => !r.failed);
+    const grade = orderGrade(all.filter(r => r.gk === gk));
+    if (!grade.length) return;
+    const pick = new Set(grade.filter(r => rk === null || r.rk === rk).map(r => r.id));
+    const first = grade.find(r => pick.has(r.id))!;
+    const stage = first.stage || '';
+    const title = rk === null ? stage : `${stage} — ${first.room}`;
+    const rep = matchQeed(grade, all, q.entries);
+    setQeed(x => ({ ...x, busy: true }));
+    // نترك الواجهة ترسم مؤشر الانتظار قبل العمل الثقيل
+    setTimeout(async () => {
+      try {
+        const school = q.variant === 'azadi' ? 'متوسطة ئازادي للبنين' : roster.school || '';
+        const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, r => [r.stage, r.room].filter(Boolean).join(' / '));
+        const fname = ('سجل الدرجات - ' + title).replace(/[\\/:*?"<>|]+/g, ' ');
+        const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
+        await FileSystem.writeAsStringAsync(uri, b64, { encoding: FileSystem.EncodingType.Base64 });
+        setQeed(x => ({
+          ...x,
+          busy: false,
+          report: {
+            title,
+            text: reportText(rep, title),
+            counts: { name: rep.nameDiffs.length, room: rep.roomDiffs.length, noQeed: rep.noQeed.length, notInEmis: rep.notInEmis.length },
+          },
+        }));
+        await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: fname });
+      } catch (e) {
+        setQeed(x => ({ ...x, busy: false }));
+        Alert.alert('تعذّر إنشاء السجل', (e as Error)?.message || '');
+      }
+    }, 80);
   };
 
   /** (v8.41) زر مستقل: استمارة السادس الابتدائي مباشرة (بدون فتح شاشة الكشوفات) */
@@ -1804,6 +1923,14 @@ function Main() {
         onForm6={() => exportForm6()}
       />
       <ToolsScreen visible={showTools} onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} />
+      <QeedScreen
+        state={qeed}
+        onClose={() => !qeed.busy && setQeed(q => ({ ...q, visible: false }))}
+        onImport={importQeed}
+        onClear={clearQeed}
+        onMake={makeQeed}
+        onShareReport={() => qeed.report && Share.share({ message: qeed.report.text }).catch(() => {})}
+      />
       <SheetPicker
         visible={!!sheetPick}
         title={sheetPick?.kind === '56' ? 'قوائم درجات الامتحانات الشهرية' : 'سجل درجات الصفوف الأولية'}
