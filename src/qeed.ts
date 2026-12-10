@@ -167,10 +167,8 @@ export function reportText(rep: QeedReport, title: string) {
 }
 
 /* ---------- ملف Word ---------- */
-const dobText = (d?: string) => {
-  const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return m ? `${m[1]}/${m[2]}/${m[3]}` : '';
-};
+// (v8.48) المواليد: السنة فقط
+const dobText = (d?: string) => (String(d || '').match(/^(\d{4})/) || [])[1] || '';
 function fromB64(s: string): Uint8Array {
   const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   const clean = s.replace(/[^A-Za-z0-9+/]/g, '');

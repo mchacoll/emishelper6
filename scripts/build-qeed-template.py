@@ -35,6 +35,13 @@ after('رقم القيد : ', '{{QEED}}')
 rep('حسين يحيى محمد', '{{PRINCIPAL}}')
 rep('<wp:docPr id="1" ', '<wp:docPr id="{{DOCPR}}" ')
 page = re.sub(r' w:rsid\w*="[^"]*"', '', page)
+# (v8.48) القيم المكتوبة (الاسم، المواليد، الصف، القيد، رقم الصفحة) بخط عريض
+for ph in ['{{NAME}}', '{{DOB}}', '{{CLASS}}', '{{QEED}}', '{{PAGE}}']:
+    i = page.index(ph)
+    r0 = page.rindex('<w:r>', 0, i)
+    run = page[r0:i]
+    assert run.count('<w:b w:val="false"/>') == 1, ph
+    page = page[:r0] + run.replace('<w:b w:val="false"/>', '<w:b/><w:bCs/>') + page[i:]
 parts['word/document.xml'] = doc[:b0] + '{{PAGES}}' + doc[b1:]
 
 rels = parts['word/_rels/document.xml.rels']
