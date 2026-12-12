@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.55.0
+// @version      8.56.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3862,6 +3862,76 @@
     window.__emisCacheQuick = () => { rosterApi('emis_cache_v1', true); return true; };
     // (v8.34) أي مدرسة مفتوحة الآن في EMIS (0 = ليست صفحة «إدارة الطلاب» لمدرسة)
     window.__emisWhere = () => { const m = location.pathname.match(/schools\/(\d+)/); gmSet('emis_where_v1', JSON.stringify({ schoolId: m ? +m[1] : 0, t: Date.now() })); return true; };
+
+    /* (v8.56) الموظفون وملفات الطلاب (عرض فقط): القراءة من EMIS والنتيجة تبقى في الهاتف */
+    window.__emisStaffList = () => {
+      (async () => {
+        const out = o => gmSet('emis_staff_v1', JSON.stringify({ ...o, t: Date.now() }));
+        try {
+          const m = location.pathname.match(/schools\/(\d+)/);
+          if (!m) throw new Error('افتح المدرسة في EMIS أولاً');
+          out({ running: true });
+          const rows = [];
+          for (const isTeacher of [true, false]) {
+            for (let page = 1; page <= 20; page++) {
+              const q = new URLSearchParams({ page: String(page), rowsPerPage: '500', sortBy: 'id', sortOrder: 'desc', entityId: m[1], isTeacher: String(isTeacher) });
+              const j = await emisApi('/employee/getemployeesbyentities?' + q);
+              const data = (j && j.data) || [];
+              for (const e of data) {
+                if (!e || e.id == null || rows.some(r => r.id === e.id)) continue;
+                rows.push({
+                  id: e.id, name: clean(String(e.employeeFullName || '')), isTeacher: !!e.isTeacher,
+                  classification: clean(String(e.classification || '')), status: clean(String(e.currentEmploymentStatus || '')),
+                  type: clean(String(e.employmentType || '')), job: clean(String(e.jobDesignation || '')), verified: !!e.isVerified,
+                });
+              }
+              const total = j && j.meta && j.meta.totalCount;
+              if (!data.length || (total ? page * 500 >= total : data.length < 500)) break;
+            }
+          }
+          out({ running: false, rows });
+        } catch (e) {
+          out({ running: false, error: (e && e.message) || String(e) });
+        }
+      })();
+      return true;
+    };
+    const optCache = {};
+    const optMap = async name => {
+      if (!optCache[name]) {
+        try { optCache[name] = (await optList('/selectoption/' + encodeURIComponent(name))).map(x => [String(oVal(x)), oTxt(x)]); } catch { optCache[name] = []; }
+      }
+      return optCache[name];
+    };
+    window.__emisGetOne = (kind, id) => {
+      (async () => {
+        const out = o => gmSet('emis_one_v1', JSON.stringify({ kind, id, ...o, t: Date.now() }));
+        try {
+          const j = await emisApi((kind === 'staff' ? '/employee/getemployee/' : '/student/getstudent/') + id);
+          const data = j && typeof j === 'object' && !Array.isArray(j) && j.data && j.data.id != null ? j.data : j;
+          if (!data || data.id == null) throw new Error('لم يُرجع EMIS معلومات');
+          const opts = {};
+          for (const n of ['Gender', 'IdentificationType', 'حالة الاقتصادية', 'الديانة', 'بلد الولادة']) opts[n] = await optMap(n);
+          // الصورة: تُقرأ بتسجيل دخول EMIS وتُرسل للتطبيق كصورة مضمّنة
+          let image = '';
+          const u = String((data.userDetails && data.userDetails.imageUrl) || data.imageUrl || '');
+          if (u) {
+            try {
+              const url = /^https?:/.test(u) ? u : u.startsWith('/') ? u : '/api/' + u;
+              const r = await fetch(url, { headers: { Authorization: 'Bearer ' + emisToken() } });
+              if (r.ok) {
+                const b = await r.blob();
+                if (b.size < 900000) image = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(String(fr.result || '')); fr.onerror = () => res(''); fr.readAsDataURL(b); });
+              }
+            } catch { /* ignore */ }
+          }
+          out({ data, opts, image, hasImage: !!u });
+        } catch (e) {
+          out({ error: (e && e.message) || String(e) });
+        }
+      })();
+      return true;
+    };
 
     /* (v8.55) «سحب حقول EMIS»: يسجّل ما يطلبه موقع EMIS نفسه أثناء فتح المستخدم لصفحات الطلاب والموظفين:
        - قوائم الاختيارات (selectoption) كاملة — بيانات عامة

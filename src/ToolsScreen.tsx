@@ -13,6 +13,8 @@ export type ToolKey =
   | 'sheet14'
   | 'sheetGen'
   | 'emisRec'
+  | 'staff'
+  | 'studentFiles'
   | 'sheetWj'
   | 'roster'
   | 'stats'
@@ -47,6 +49,13 @@ export function ToolsScreen(props: { visible: boolean; onClose: () => void; onTo
       items: [
         { k: 'qeedAzadi', icon: 'book-account-outline', title: 'سجل ئازادي', sub: 'صفحة لكل طالب بالشعار', tone: 'purple' },
         { k: 'qeedGeneric', icon: 'book-open-page-variant-outline', title: 'سجل الدرجات', sub: 'لأي مدرسة، بدون شعار', tone: 'purple' },
+      ],
+    },
+    {
+      title: 'ملفات EMIS',
+      items: [
+        { k: 'staff', icon: 'account-tie', title: 'الموظفون', sub: 'معلومات كل موظف من EMIS', tone: 'purple' },
+        { k: 'studentFiles', icon: 'account-school', title: 'ملفات الطلاب', sub: 'معلومات كل طالب من EMIS', tone: 'purple' },
       ],
     },
     {

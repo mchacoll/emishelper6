@@ -20,8 +20,9 @@ import { form6DocxBase64, sixthGrade } from './src/form6';
 import { gradeSheetDocxBase64, SHEET_TITLE, type SheetKind, sheetGrades } from './src/gradesheets';
 import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
+import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow } from './src/PeopleScreen';
 import { SheetPicker, type ToolKey, ToolsScreen } from './src/ToolsScreen';
-import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows } from './src/roster';
+import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows, studentName } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
 import { type StatRow, StatsScreen, type StatsState, statsToRows } from './src/StatsScreen';
 import { type SiteStudent, TransferScreen, type TransferState } from './src/TransferScreen';
@@ -147,6 +148,9 @@ function Main() {
   const [errors, setErrors] = useState<LogLine[]>([]);
   const [reloadKey, setReloadKey] = useState({ site: 0, emis: 0 });
   const [loading, setLoading] = useState<Record<Pane, boolean>>({ site: true, emis: true });
+  const [people, setPeople] = useState<PeopleState>({ visible: false, kind: 'staff', loading: false, rows: [] });
+  const peopleRef = useRef(people);
+  peopleRef.current = people;
   const [recOn, setRecOn] = useState(false); // (v8.55) «سحب حقول EMIS» يعمل الآن
   const [emisOk, setEmisOk] = useState(false); // (v8.51) هل EMIS مفتوح على «إدارة الطلاب» لمدرسة
   const [barLog, setBarLog] = useState<Record<Pane, string>>({ site: '', emis: '' });
@@ -839,6 +843,8 @@ function Main() {
             }
             if (m.k === K_EXIST) return void (str && onEmisList(str));
             if (m.k === 'emis_rec_v1') return void (str && onRec(str));
+            if (m.k === 'emis_staff_v1') return void (str && onStaff(str));
+            if (m.k === 'emis_one_v1') return void (str && onOne(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
           }
@@ -1080,6 +1086,56 @@ function Main() {
     });
   };
   const openRoster = () => loadRoster(false);
+  /* ===================== (v8.56) الموظفون وملفات الطلاب (عرض من EMIS) ===================== */
+  const studentRows = (rows: RosterRow[]): PersonRow[] =>
+    rows
+      .filter(r => !r.failed && r.id != null)
+      .map(r => ({ id: Number(r.id), name: studentName(r, '4') || r.full || '', sub: [r.stage, r.room].filter(Boolean).join(' · '), tags: [], group: r.stage || 'بدون صف' }))
+      .sort((a, b) => a.group.localeCompare(b.group, 'ar') || a.name.localeCompare(b.name, 'ar'));
+  const loadPeople = (kind: PeopleKind) => {
+    setPeople(p => ({ visible: true, kind, loading: true, rows: p.kind === kind ? p.rows : [], school: roster.school }));
+    if (kind === 'staff') {
+      whereThen(id => {
+        if (id <= 0) return setPeople(p => ({ ...p, loading: false, error: id === 0 ? 'افتح المدرسة في EMIS («إدارة الطلاب») ثم اضغط مزامنة' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' }));
+        emisRef.current?.injectJavaScript('window.__emisStaffList&&window.__emisStaffList();true;');
+      });
+      return;
+    }
+    withEmisData({
+      live: true,
+      onSync: on => setPeople(p => ({ ...p, syncing: on })),
+      onDone: res => setPeople(p => (res.error ? { ...p, loading: false, error: res.error } : { ...p, loading: false, error: undefined, rows: studentRows(res.rows || []), school: res.school || p.school })),
+    });
+  };
+  const onStaff = (raw: string) => {
+    let r: { running?: boolean; error?: string; rows?: { id: number; name: string; isTeacher: boolean; classification: string; status: string; type: string; job: string }[] };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (r.running) return;
+    if (r.error || !r.rows) return setPeople(p => ({ ...p, loading: false, error: r.error || 'تعذّرت القراءة' }));
+    const rows: PersonRow[] = r.rows
+      .map(e => ({ id: e.id, name: e.name, sub: [e.isTeacher ? 'معلم' : e.job || 'موظف', e.classification].filter(Boolean).join(' · '), tags: [e.type, e.status].filter(Boolean), group: e.isTeacher ? 'معلمون' : 'إداريون' }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+    setPeople(p => ({ ...p, loading: false, error: undefined, rows }));
+  };
+  const openPerson = (id: number) => {
+    const kind = peopleRef.current.kind === 'staff' ? 'staff' : 'student';
+    setPeople(p => ({ ...p, one: { id, loading: true } }));
+    emisRef.current?.injectJavaScript(`window.__emisGetOne&&window.__emisGetOne(${JSON.stringify(kind)},${Number(id)});true;`);
+  };
+  const onOne = (raw: string) => {
+    let r: { id?: number; error?: string; data?: unknown; opts?: Record<string, [string, string][]>; image?: string; hasImage?: boolean };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    setPeople(p => (p.one && p.one.id === r.id ? { ...p, one: { id: p.one.id, loading: false, error: r.error, data: r.data, opts: r.opts, image: r.image, hasImage: r.hasImage } } : p));
+  };
+
   /* ===================== (v8.55) سحب حقول EMIS ===================== */
   const toggleRec = () => {
     if (!recOn) {
@@ -1159,6 +1215,8 @@ function Main() {
     else if (k === 'sheet14') startSheet('14');
     else if (k === 'sheetGen') startSheet('gen');
     else if (k === 'emisRec') toggleRec();
+    else if (k === 'staff') loadPeople('staff');
+    else if (k === 'studentFiles') loadPeople('students');
     else if (k === 'sheetWj') startSheet('wj');
     else if (k === 'roster') openRoster();
     else if (k === 'stats') startStats();
@@ -2057,6 +2115,13 @@ function Main() {
         onStop={() => emisRef.current?.injectJavaScript('window.__emisRosterStop=true;true;')}
         onExport={exportRoster}
         onForm6={() => exportForm6()}
+      />
+      <PeopleScreen
+        state={people}
+        onClose={() => setPeople(p => ({ ...p, visible: false, one: undefined }))}
+        onRefresh={() => loadPeople(people.kind)}
+        onOpen={openPerson}
+        onCloseOne={() => setPeople(p => ({ ...p, one: undefined }))}
       />
       <QeedScreen
         state={qeed}
