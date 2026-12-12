@@ -153,8 +153,7 @@ export function ToolsScreen(props: {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <View style={styles.head}>
         <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8 }}>
-          {props.inline ? null : <IconButton icon="close" onPress={props.onClose} accessibilityLabel="إغلاق" />}
-          <Icon name="toolbox-outline" size={22} color={colors.gold} />
+          <IconButton icon={props.inline ? 'arrow-right' : 'close'} onPress={props.onClose} accessibilityLabel={props.inline ? 'رجوع' : 'إغلاق'} />
           <T bold style={{ color: '#fff', fontSize: 17, flex: 1 }}>
             الأدوات
           </T>

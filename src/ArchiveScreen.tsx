@@ -1,7 +1,7 @@
 /* (v8.59) أرشفة استمارات EMIS: الطلاب (شعبة / صف / المدرسة) والمعلمون والموظفون، PDF أو Word، صفحة لكل شخص */
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { FORM_INKS, FORM_THEMES, type FormStyle } from './emisForms';
+import { FORM_THEMES, type FormStyle } from './emisForms';
 import { colors, radius, ROW, themed } from './theme';
 import { Icon, IconButton, type IconName, T } from './ui';
 
@@ -144,15 +144,7 @@ export function ArchiveScreen(props: {
               </Pressable>
             ))}
           </View>
-          <T style={styles.lbl}>لون الكتابة (المعلومات)</T>
-          <View style={{ flexDirection: ROW, gap: 8, flexWrap: 'wrap' }}>
-            {FORM_INKS.map(k => (
-              <Pressable key={k.color} onPress={() => props.onChange({ style: { ...s.style, ink: k.color } })} style={[styles.sw, s.style.ink === k.color && { borderColor: k.color }]}>
-                <View style={[styles.dot, { backgroundColor: k.color }]} />
-                <T style={{ fontSize: 12.5, color: colors.text }}>{k.name}</T>
-              </Pressable>
-            ))}
-          </View>
+          <T style={{ fontSize: 11.5, color: colors.muted }}>الكتابة في الاستمارة باللون الأسود دائماً.</T>
           {/* معاينة صغيرة */}
           <View style={[styles.prev, { borderColor: theme.main }]}>
             <View style={[styles.prevBar, { backgroundColor: theme.soft, borderRightColor: theme.main }]}>
@@ -164,7 +156,7 @@ export function ArchiveScreen(props: {
               {['الاسم', 'اسم الأب', 'اللقب'].map((l, i) => (
                 <View key={l} style={{ flex: 1, borderBottomWidth: 1, borderStyle: 'dotted', borderColor: '#aaa' }}>
                   <T style={{ fontSize: 9.5, color: '#777' }}>{l}</T>
-                  <T bold style={{ fontSize: 12, color: s.style.ink }}>
+                  <T bold style={{ fontSize: 12, color: '#111' }}>
                     {['علي', 'حسن', 'العبيدي'][i]}
                   </T>
                 </View>

@@ -34,7 +34,7 @@ type BtnKind = 'primary' | 'gold' | 'danger' | 'purple' | 'ghost' | 'soft';
 const btnColors = (kind: BtnKind): { bg: string; fg: string; border?: string } =>
   ({
     primary: { bg: colors.navy, fg: '#fff' },
-    gold: { bg: colors.gold, fg: colors.navyDark },
+    gold: { bg: colors.gold, fg: '#fff' },
     danger: { bg: colors.red, fg: '#fff' },
     purple: { bg: colors.purple, fg: '#fff' },
     ghost: { bg: 'transparent', fg: colors.navy, border: colors.border },
@@ -235,12 +235,12 @@ export function SyncButton({ onPress, syncing }: { onPress: () => void; syncing?
         paddingHorizontal: 12,
         height: 36,
         borderRadius: 18,
-        backgroundColor: colors.gold,
+        backgroundColor: colors.navy,
         opacity: pressed || syncing ? 0.7 : 1,
       })}
     >
-      {syncing ? <ActivityIndicator size="small" color={colors.navyDark} /> : <MaterialCommunityIcons name="sync" size={18} color={colors.navyDark} />}
-      <T bold style={{ color: colors.navyDark, fontSize: 13 }}>{syncing ? 'مزامنة…' : 'مزامنة'}</T>
+      {syncing ? <ActivityIndicator size="small" color="#fff" /> : <MaterialCommunityIcons name="sync" size={18} color="#fff" />}
+      <T bold style={{ color: '#fff', fontSize: 13 }}>{syncing ? 'مزامنة…' : 'مزامنة'}</T>
     </Pressable>
   );
 }

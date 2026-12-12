@@ -21,7 +21,7 @@ import { gradeSheetDocxBase64, SHEET_TITLE, type SheetKind, sheetGrades } from '
 import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
-import { HomeScreen, type HomeCounts, type HomeKey } from './src/HomeScreen';
+import { HomeScreen, type HomeCounts, type HomeKey, type SyncState } from './src/HomeScreen';
 import { archSelection, ArchiveScreen, type ArchiveState, type ArchPerson, PHOTO_LIMIT } from './src/ArchiveScreen';
 import { formsDocxBase64, formsHtml, type FormPerson } from './src/emisForms';
 import { missingFields, rawValue, STAFF_SECTIONS, withStatus } from './src/emisFields';
@@ -39,7 +39,7 @@ import { Onboarding } from './src/Onboarding';
 import { type Op, OpsScreen, opsToRows } from './src/OpsScreen';
 import { DEFAULT_SETTINGS, normalizedSchools, normUrl, type Settings } from './src/settings';
 import { type LogLine, SettingsScreen } from './src/SettingsScreen';
-import { colors, ROW, setThemeName, themed } from './src/theme';
+import { colors, ROW, setThemeName, themeName, themed } from './src/theme';
 import { Icon, IconButton, type IconName, T } from './src/ui';
 import { UpdateModal } from './src/UpdateModal';
 import { APK_LINK, downloadApkForShare, fetchManifest, installedBuild, installedVersion, loadScript, type Manifest, updateScript } from './src/updater';
@@ -142,6 +142,10 @@ function Main() {
   // (v8.58) الرئيسية، وإدارة الموظفين/الطلاب صفحات داخل التطبيق أيضاً
   const [showHome, setShowHome] = useState(true);
   const [homeCounts, setHomeCounts] = useState<HomeCounts>({});
+  // (v8.60) مزامنة الطلاب والموظفين من EMIS من الصفحة الرئيسية
+  const [sync, setSyncState] = useState<SyncState>({ running: false, students: 'wait', staff: 'wait' });
+  const syncRef = useRef(sync);
+  const setSync = (f: (s: SyncState) => SyncState) => setSyncState(s => (syncRef.current = f(s)));
   const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' = showSettings ? 'settings' : arch.visible ? 'archive' : peopleOn ? 'people' : showTools ? 'tools' : showHome ? 'home' : 'web';
   const pageRef = useRef(page);
   pageRef.current = page;
@@ -1270,13 +1274,13 @@ function Main() {
     if (roster.rows) saveHome({ students: roster.rows.filter(r => !r.failed).length });
   }, [roster.rows]);
   // فتح القائمة: بدون قراءة جديدة إن كانت مقروءة من قبل
-  const openPeople = (kind: PeopleKind) => {
+  const openPeople = (kind: PeopleKind, only?: 'teachers' | 'admins') => {
     setShowSettings(false);
-    if (peopleRef.current.kind === kind && peopleRef.current.rows.length && !peopleRef.current.error) return setPeople(p => ({ ...p, visible: true, one: undefined }));
-    loadPeople(kind);
+    if (peopleRef.current.kind === kind && peopleRef.current.rows.length && !peopleRef.current.error) return setPeople(p => ({ ...p, visible: true, only, one: undefined }));
+    loadPeople(kind, only);
   };
-  const loadPeople = (kind: PeopleKind) => {
-    setPeople(p => ({ visible: true, kind, loading: true, rows: p.kind === kind ? p.rows : [], school: roster.school }));
+  const loadPeople = (kind: PeopleKind, only?: 'teachers' | 'admins') => {
+    setPeople(p => ({ visible: true, kind, only, loading: true, rows: p.kind === kind ? p.rows : [], school: roster.school }));
     if (kind === 'staff') {
       whereThen(id => {
         if (id <= 0) return setPeople(p => ({ ...p, loading: false, error: id === 0 ? 'افتح المدرسة في EMIS («إدارة الطلاب») ثم اضغط مزامنة' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' }));
@@ -1297,11 +1301,49 @@ function Main() {
     } catch {
       return;
     }
-    if (r.error) return setPeople(p => ({ ...p, loading: false, details: false, error: r.error || 'تعذّرت القراءة' }));
+    if (r.error) {
+      if (syncRef.current.running) setSync(x => ({ ...x, running: false, staff: 'err', error: r.error }));
+      return setPeople(p => ({ ...p, loading: false, details: false, error: r.error || 'تعذّرت القراءة' }));
+    }
     if (!r.rows) return;
     const rows: PersonRow[] = r.rows.map(e => staffRow(e)).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
     setPeople(p => ({ ...p, loading: false, details: !!r.running, error: undefined, rows }));
-    if (!r.running) saveHome({ teachers: rows.filter(x => x.teacher).length, staff: rows.filter(x => !x.teacher).length });
+    if (!r.running) {
+      saveHome({ teachers: rows.filter(x => x.teacher).length, staff: rows.filter(x => !x.teacher).length });
+      if (syncRef.current.running) {
+        setSync(x => ({ ...x, running: false, staff: 'ok' }));
+        if (syncRef.current.students === 'ok') saveHome({ syncedAt: Date.now() });
+      }
+    }
+  };
+  // (v8.60) مزامنة كاملة: الطلاب ثم الموظفون والمعلمون (قراءة فقط من EMIS)
+  const syncAll = () => {
+    if (syncRef.current.running) return;
+    setSync(() => ({ running: true, students: 'run', staff: 'wait' }));
+    const staffStep = () => {
+      setSync(x => ({ ...x, staff: 'run' }));
+      setPeople(p => ({ ...p, kind: 'staff', loading: true, error: undefined, rows: p.kind === 'staff' ? p.rows : [], one: undefined }));
+      whereThen(id => {
+        if (id <= 0) {
+          setPeople(p => ({ ...p, loading: false }));
+          return setSync(x => ({ ...x, running: false, staff: 'err', error: id === 0 ? 'افتح المدرسة في EMIS ثم أعد المزامنة' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' }));
+        }
+        emisRef.current?.injectJavaScript('window.__emisStaffList&&window.__emisStaffList();true;');
+      });
+    };
+    withEmisData({
+      force: true,
+      live: true,
+      onDone: res => {
+        if (res.error) {
+          setSync(x => ({ ...x, students: 'err', error: res.error }));
+        } else {
+          setRoster(r => ({ ...r, running: false, error: undefined, rows: res.rows, cachedAt: res.t, school: res.school || r.school }));
+          setSync(x => ({ ...x, students: 'ok' }));
+        }
+        staffStep();
+      },
+    });
   };
   // (v8.58) سطر الموظف في القائمة: الاختصاص والتحصيل والمنصب والصورة والحقول الناقصة من سجله في EMIS
   const staffRow = (e: { id: number; name: string; isTeacher: boolean; classification?: string; job?: string; rec?: unknown }): PersonRow => {
@@ -2053,6 +2095,13 @@ function Main() {
     );
   }
 
+  // (v8.60) عدد الطلاب في كل صف (للصفحة الرئيسية) بترتيب الصفوف
+  const homeGrades = useMemo(() => {
+    const m = new Map<string, number>();
+    [...(roster.rows || [])].filter(r => !r.failed).sort(rosterOrder).forEach(r => m.set(r.stage || 'بدون صف', (m.get(r.stage || 'بدون صف') || 0) + 1));
+    return [...m.entries()].map(([name, n]) => ({ name, n }));
+  }, [roster.rows]);
+
   const split = false; // (v8.24) حُذف «عرض الشاشتين معاً»
 
   /* (v8.58) التنقل بين الصفحات الرئيسية (الشريط السفلي والصفحة الرئيسية) */
@@ -2070,7 +2119,9 @@ function Main() {
       setShowHome(false);
       return setShowTools(true);
     }
-    if (k === 'staff' || k === 'students') return openPeople(k);
+    if (k === 'students') return openPeople('students');
+    if (k === 'teachers') return openPeople('staff', 'teachers');
+    if (k === 'staff') return openPeople('staff', 'admins');
     if (k === 'archive') return openArchive();
     setShowHome(false);
     if (k === 'emis' && emisStale.current) {
@@ -2129,28 +2180,29 @@ function Main() {
   };
 
   return (
-    <SafeAreaView style={[styles.fill, { backgroundColor: colors.header }]} edges={['top']}>
-      <StatusBar style="light" />
+    <SafeAreaView style={[styles.fill, { backgroundColor: page === 'web' || page === 'home' || page === 'tools' || page === 'settings' ? colors.header : colors.bg }]} edges={['top']}>
+      <StatusBar style={page === 'web' || page === 'home' || page === 'tools' || page === 'settings' || themeName() === 'dark' ? 'light' : 'dark'} />
 
       {/* (v8.51) الرأس: الشعار والاسم واسم المدرسة وحالة EMIS */}
+      {page === 'web' ? (
       <View style={styles.header}>
-        <View style={styles.logo}>
-          <Icon name="bank-transfer" size={22} color={colors.navyDark} />
+        <Pressable onPress={() => goHome('home')} style={styles.logo} accessibilityLabel="الرئيسية">
+          <Icon name="arrow-right" size={22} color="#fff" />
+        </Pressable>
+        {/* (v8.60) التبديل بين موقع الطلاب و EMIS */}
+        <View style={styles.seg}>
+          {(['site', 'emis'] as const).map(k => {
+            const on = (active === 'emis') === (k === 'emis');
+            return (
+              <Pressable key={k} onPress={() => goHome(k)} style={[styles.segItem, on && styles.segOn]}>
+                {k === 'emis' && emisOk ? <View style={styles.statusDot} /> : null}
+                <T bold style={{ fontSize: 13.5, color: on ? colors.navy : 'rgba(255,255,255,0.85)' }}>
+                  {k === 'emis' ? 'EMIS' : 'موقع الطلاب'}
+                </T>
+              </Pressable>
+            );
+          })}
         </View>
-        <View style={{ flex: 1 }}>
-          <T bold style={{ color: '#fff', fontSize: 16 }} numberOfLines={1}>
-            بوابة EMIS
-          </T>
-          <T style={{ color: 'rgba(255,255,255,0.7)', fontSize: 11.5 }} numberOfLines={1}>
-            {roster.school || 'مساعد تسجيل الطلاب'}
-          </T>
-        </View>
-        {emisOk ? (
-          <View style={styles.status}>
-            <View style={styles.statusDot} />
-            <T style={{ color: '#7FE0B0', fontSize: 11 }}>EMIS متصل</T>
-          </View>
-        ) : null}
         {page === 'web' ? (
           <IconButton
             icon="refresh"
@@ -2164,6 +2216,7 @@ function Main() {
           />
         ) : null}
       </View>
+      ) : null}
 
       <View style={[styles.fill, { backgroundColor: colors.bg }]}>
         <View style={[styles.fill, split ? { flexDirection: 'column' } : null]}>
@@ -2176,20 +2229,20 @@ function Main() {
         {/* (v8.51) صفحتا الأدوات والإعدادات داخل التطبيق (فوق الصفحات، تحت الشريط السفلي) */}
         {showHome ? (
           <View style={[styles.stacked, { zIndex: 19, elevation: 19, backgroundColor: colors.bg }]}>
-            <HomeScreen school={roster.school} counts={homeCounts} emisOk={emisOk} updateBadge={!!pendingUpdate} onGo={goHome} />
+            <HomeScreen school={roster.school} counts={homeCounts} grades={homeGrades} emisOk={emisOk} sync={sync} onSync={syncAll} updateBadge={!!pendingUpdate} onGo={goHome} />
           </View>
         ) : null}
         {showTools ? (
           <View style={[styles.stacked, { zIndex: 20, elevation: 20, backgroundColor: colors.bg }]}>
-            <ToolsScreen inline visible onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} recOn={recOn} backRef={toolsBack} />
+            <ToolsScreen inline visible onClose={() => goHome('home')} onTool={onTool} opsCount={ops.length} recOn={recOn} backRef={toolsBack} />
           </View>
         ) : null}
         {people.visible ? (
           <View style={[styles.stacked, { zIndex: 20.5, elevation: 20.5, backgroundColor: colors.bg }]}>
             <PeopleScreen
               state={people}
-              onBack={people.kind === 'students' || showTools ? () => setPeople(p => ({ ...p, visible: false, one: undefined })) : undefined}
-              onRefresh={() => loadPeople(people.kind)}
+              onBack={() => setPeople(p => ({ ...p, visible: false, one: undefined }))}
+              onRefresh={() => loadPeople(people.kind, people.only)}
               onOpen={openPerson}
               onCloseOne={() => setPeople(p => ({ ...p, one: undefined }))}
               onSave={savePerson}
@@ -2316,15 +2369,8 @@ function Main() {
         ) : null}
       </View>
 
-      {/* (v8.51) الشريط السفلي للتنقل */}
-      <SafeAreaView edges={['bottom']} style={styles.nav}>
-        <NavItem icon="home-outline" label="الرئيسية" on={page === 'home'} onPress={() => goHome('home')} />
-        <NavItem icon="web" label="الموقع" on={page === 'web' && active !== 'emis'} onPress={() => goHome('site')} />
-        <NavItem icon="bank-outline" label="EMIS" on={page === 'web' && active === 'emis'} onPress={() => goHome('emis')} />
-        <NavItem icon="toolbox-outline" label="الأدوات" on={page === 'tools'} onPress={() => goHome('tools')} />
-        <NavItem icon="account-tie-outline" label="الموظفون" on={page === 'people' && people.kind === 'staff'} onPress={() => goHome('staff')} />
-        <NavItem icon="cog-outline" label="الإعدادات" badge={!!pendingUpdate} on={page === 'settings'} onPress={() => goHome('settings')} />
-      </SafeAreaView>
+      {/* (v8.60) بلا شريط سفلي: مساحة أسفل الشاشة فقط */}
+      <SafeAreaView edges={['bottom']} style={{ backgroundColor: page === 'web' ? colors.card : colors.bg }} />
 
       <PreviewModal preview={preview} onCancel={previewCancel} onSend={previewSend} />
 
@@ -2455,34 +2501,17 @@ function Main() {
   );
 }
 
-/** (v8.51) زر في الشريط السفلي */
-function NavItem({ icon, label, on, onPress, badge }: { icon: IconName; label: string; on: boolean; onPress: () => void; badge?: boolean }) {
-  return (
-    <Pressable onPress={onPress} style={styles.navItem} accessibilityLabel={label}>
-      <View style={[styles.navPill, on && styles.navPillOn]}>
-        <Icon name={on ? (icon.replace('-outline', '') as IconName) : icon} size={22} color={on ? colors.navyDark : colors.muted} />
-        {badge ? <View style={styles.navBadge} /> : null}
-      </View>
-      <T bold={on} style={{ fontSize: 11, color: on ? colors.navyDark : colors.muted }} numberOfLines={1}>
-        {label}
-      </T>
-    </Pressable>
-  );
-}
-
 const styles = themed(() =>
   StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center' },
   header: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 6, paddingBottom: 10, backgroundColor: colors.header },
-  logo: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.gold, alignItems: 'center', justifyContent: 'center' },
+  logo: { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
+  seg: { flex: 1, flexDirection: ROW, backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 14, padding: 3 },
+  segItem: { flex: 1, flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 7, borderRadius: 11 },
+  segOn: { backgroundColor: '#fff' },
   status: { flexDirection: ROW, alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: 'rgba(30,142,90,0.18)', borderWidth: 1, borderColor: 'rgba(127,224,176,0.35)' },
   statusDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#43C08A' },
-  nav: { flexDirection: ROW, justifyContent: 'space-around', alignItems: 'center', backgroundColor: colors.card, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 6, paddingBottom: 4 },
-  navItem: { flex: 1, alignItems: 'center', gap: 2, paddingBottom: 4 },
-  navPill: { width: 58, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  navPillOn: { backgroundColor: colors.goldSoft },
-  navBadge: { position: 'absolute', top: 2, right: 12, width: 10, height: 10, borderRadius: 5, backgroundColor: colors.red, borderWidth: 2, borderColor: colors.card },
   stacked: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#fff' },
   splitPane: { flex: 1, backgroundColor: '#fff' },
   divider: { height: 3, backgroundColor: colors.gold },

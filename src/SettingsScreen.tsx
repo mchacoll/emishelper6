@@ -68,7 +68,7 @@ export function SettingsScreen(props: {
   const body = (
     <>
         <View style={styles.head}>
-          {props.inline ? <Icon name="cog-outline" size={22} color={colors.gold} /> : <IconButton icon="close" onPress={props.onClose} accessibilityLabel="إغلاق" />}
+          <IconButton icon={props.inline ? 'arrow-right' : 'close'} onPress={props.onClose} accessibilityLabel={props.inline ? 'رجوع' : 'إغلاق'} />
           <T bold style={{ color: '#fff', fontSize: 17, flex: 1 }}>
             الإعدادات
           </T>

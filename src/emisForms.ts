@@ -10,14 +10,14 @@ export const FORM_THEMES: FormTheme[] = [
   { key: 'navy', name: 'كحلي', main: '#1F4E79', soft: '#E8EFF6' },
   { key: 'maroon', name: 'عنابي', main: '#7A2E2E', soft: '#F5E9E7' },
   { key: 'gray', name: 'رمادي', main: '#3D4549', soft: '#EEF0F1' },
+  { key: 'blue', name: 'أزرق', main: '#1565C0', soft: '#E7F0FB' },
+  { key: 'teal', name: 'فيروزي', main: '#00796B', soft: '#E3F3F1' },
+  { key: 'purple', name: 'بنفسجي', main: '#5B3E96', soft: '#EFEAF7' },
+  { key: 'brown', name: 'بني', main: '#795548', soft: '#F3EDEA' },
 ];
-export const FORM_INKS: { color: string; name: string }[] = [
-  { color: '#111111', name: 'أسود' },
-  { color: '#1F3A93', name: 'أزرق' },
-  { color: '#0B5D3B', name: 'أخضر' },
-  { color: '#8B1A1A', name: 'أحمر' },
-];
-export type FormStyle = { theme: string; ink: string };
+/** لون الكتابة في الاستمارة أسود دائماً، ولون التصميم حسب الاختيار */
+const INK = '#111111';
+export type FormStyle = { theme: string; ink?: string };
 export type FormPerson = { id: number; rec: unknown; image?: string; stage?: string; room?: string };
 type Cell = { label: string; value: string; req: boolean };
 type Block = { title: string; cells: Cell[] };
@@ -109,7 +109,7 @@ header { display: flex; align-items: stretch; gap: 6mm; border-bottom: 2px solid
 .ttl { font-size: 15pt; font-weight: 700; color: ${th.main}; margin: 1mm 0; }
 .yr { font-size: 10pt; color: #555; }
 .sch { font-size: 11pt; margin-top: 2mm; }
-.sch b { color: ${st.ink}; }
+.sch b { color: ${INK}; }
 .photo { width: 30mm; height: 38mm; border: 1px solid #999; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 9pt; color: #888; overflow: hidden; background: #fafafa; }
 .photo img { width: 100%; height: 100%; object-fit: cover; }
 .sec { display: flex; align-items: center; gap: 2.5mm; background: ${th.soft}; color: ${th.main}; font-weight: 700; font-size: 11pt; padding: 1.6mm 3mm; border-right: 4px solid ${th.main}; margin-top: 2mm; }
@@ -117,7 +117,7 @@ header { display: flex; align-items: stretch; gap: 6mm; border-bottom: 2px solid
 .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 5mm; padding: 0 1mm; }
 .cell { border-bottom: 1px dotted #aaa; padding: 1.1mm 0 0.6mm; min-height: 8.6mm; }
 .lb { font-size: 8pt; color: #777; }
-.v { font-size: 10.5pt; font-weight: 700; color: ${st.ink}; min-height: 4.5mm; }
+.v { font-size: 10.5pt; font-weight: 700; color: ${INK}; min-height: 4.5mm; }
 .star { color: #B53A2E; }
 .end { margin-top: auto; font-size: 9pt; }
 .note { color: #666; margin-bottom: 2mm; }
@@ -185,7 +185,7 @@ export function formsDocxBase64(kind: FormKind, people: FormPerson[], opts: Opts
           ${para(run('جمهورية العراق — وزارة التربية', { sz: 20, color: '555555' }))}
           ${para(run(titleOf(kind), { b: true, sz: 30, color: th.main }), { before: 60, after: 60 })}
           ${para(run(`العام الدراسي ${y1} – ${y2}`, { sz: 19, color: '555555' }))}
-          ${para(run('إدارة المدرسة: ', { sz: 22 }) + run(school, { b: true, sz: 22, color: st.ink }), { before: 120 })}
+          ${para(run('إدارة المدرسة: ', { sz: 22 }) + run(school, { b: true, sz: 22, color: INK }), { before: 120 })}
         </w:tc>
         <w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/><w:tcBorders><w:top w:val="single" w:sz="6" w:color="999999"/><w:left w:val="single" w:sz="6" w:color="999999"/><w:bottom w:val="single" w:sz="6" w:color="999999"/><w:right w:val="single" w:sz="6" w:color="999999"/></w:tcBorders><w:vAlign w:val="center"/></w:tcPr>${photo}</w:tc>
       </w:tr></w:tbl>`;
@@ -200,7 +200,7 @@ export function formsDocxBase64(kind: FormKind, people: FormPerson[], opts: Opts
                 .map(
                   c =>
                     `<w:tc><w:tcPr><w:tcW w:w="${CW}" w:type="dxa"/><w:tcBorders>${nb}<w:bottom w:val="dotted" w:sz="6" w:color="AAAAAA"/></w:tcBorders></w:tcPr>${
-                      c ? para(run(c.label, { sz: 15, color: '777777' }) + (c.req ? run(' *', { sz: 15, color: 'B53A2E' }) : '')) + para(run(c.value || ' ', { b: true, sz: 20, color: st.ink }), { after: 30 }) : para('')
+                      c ? para(run(c.label, { sz: 15, color: '777777' }) + (c.req ? run(' *', { sz: 15, color: 'B53A2E' }) : '')) + para(run(c.value || ' ', { b: true, sz: 20, color: INK }), { after: 30 }) : para('')
                     }</w:tc>`,
                 )
                 .join('')}</w:tr>`,
