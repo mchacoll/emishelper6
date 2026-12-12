@@ -239,8 +239,8 @@ export function SyncButton({ onPress, syncing }: { onPress: () => void; syncing?
         opacity: pressed || syncing ? 0.7 : 1,
       })}
     >
-      {syncing ? <ActivityIndicator size="small" color="#0F2A3D" /> : <MaterialCommunityIcons name="sync" size={18} color="#0F2A3D" />}
-      <T bold style={{ color: '#0F2A3D', fontSize: 13 }}>{syncing ? 'مزامنة…' : 'مزامنة'}</T>
+      {syncing ? <ActivityIndicator size="small" color={colors.navyDark} /> : <MaterialCommunityIcons name="sync" size={18} color={colors.navyDark} />}
+      <T bold style={{ color: colors.navyDark, fontSize: 13 }}>{syncing ? 'مزامنة…' : 'مزامنة'}</T>
     </Pressable>
   );
 }

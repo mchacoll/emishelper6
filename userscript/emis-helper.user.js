@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.56.0
+// @version      8.58.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3889,6 +3889,16 @@
               if (!data.length || (total ? page * 500 >= total : data.length < 500)) break;
             }
           }
+          // (v8.58) القائمة أولاً، ثم معلومات كل موظف (التحصيل والاختصاص والصورة والحقول الناقصة) — 4 في كل مرة
+          out({ running: true, rows });
+          let k = 0;
+          const worker = async () => {
+            while (k < rows.length) {
+              const r = rows[k++];
+              try { r.rec = unwrap(await emisApi('/employee/getemployee/' + r.id)); } catch { /* ignore */ }
+            }
+          };
+          await Promise.all([worker(), worker(), worker(), worker()]);
           out({ running: false, rows });
         } catch (e) {
           out({ running: false, error: (e && e.message) || String(e) });
@@ -3903,6 +3913,158 @@
       }
       return optCache[name];
     };
+    // الصورة: تُقرأ بتسجيل دخول EMIS وتُرسل للتطبيق كصورة مضمّنة
+    const imgUrlOf = d => String((d && ((d.userDetails && d.userDetails.imageUrl) || d.imageUrl)) || '');
+    async function readImage(u) {
+      if (!u) return '';
+      try {
+        const url = /^https?:/.test(u) ? u : u.startsWith('/') ? u : '/api/' + u;
+        const r = await fetch(url, { headers: { Authorization: 'Bearer ' + emisToken() } });
+        if (!r.ok) return '';
+        const b = await r.blob();
+        if (b.size >= 900000) return '';
+        return await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(String(fr.result || '')); fr.onerror = () => res(''); fr.readAsDataURL(b); });
+      } catch { return ''; }
+    }
+
+    /* (v8.58) حفظ تعديل شخص واحد في EMIS بعد موافقة المستخدم في التطبيق.
+       يُعاد قراءة السجل من EMIS، تُطبّق الحقول المعدّلة فقط، ثم يُرسل بنفس طريقة صفحة EMIS نفسها:
+       الموظف: PUT /employee/updateemployee بنفس شكل استمارة EMIS — الطالب: POST /student/updatestudent */
+    const dOnly = v => { const m = String(v || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); return m && m[1] !== '0001' ? m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0') : null; };
+    const setPath = (o, path, v) => {
+      const ks = path.split('.');
+      let c = o;
+      for (let i = 0; i < ks.length - 1; i++) { if (!c[ks[i]] || typeof c[ks[i]] !== 'object') c[ks[i]] = {}; c = c[ks[i]]; }
+      c[ks[ks.length - 1]] = v;
+    };
+    const getPath = (o, path) => path.split('.').reduce((a, k) => (a && typeof a === 'object' ? a[k] : undefined), o);
+    const lastStatus = e => [...(e.employmentStatuses || [])].sort((a, b) => (b.initiateDate ? new Date(b.initiateDate).getTime() : 0) - (a.initiateDate ? new Date(a.initiateDate).getTime() : 0))[0] || null;
+    const SPEC_LEVELS = ['دبلوم', 'بكالوريوس', 'ماجستير', 'دكتوراه'];
+    function employeePayload(e) {
+      const ud = e;
+      const T = v => (v != null && String(v).trim() !== '' ? String(v) : '');
+      const st = lastStatus(e);
+      const status = e._status != null ? e._status : (st && st.statusType === 'Active' ? 'مستمر' : (st && st.statusType) || 'مستمر');
+      const isTeacher = !!e.isTeacher;
+      const q = e.weeklyTeachingQuota;
+      const id = ud.identification || {};
+      const fid = ud.fatherIdentification;
+      const a = e.address || {};
+      const edu = T(e.educationLevel) || 'ابتدائية';
+      const gy = e.graduationYear ? String(e.graduationYear).split('-')[0] + '-01-01' : null;
+      return {
+        Id: e.id, EmployeeIdNumber: T(e.employeeIdNumber).trim(), FamilyNumber: e.familyNumber || null, IsTeacher: isTeacher,
+        EmploymentType: e.employmentType || null, EmployeeCategory: e.employeeCategory || null, Classification: e.classification || null,
+        JobDesignation: e.jobDesignation || null, EmploymentGrade: e.employmentGrade || null,
+        WeeklyTeachingQuota: isTeacher && q !== null && q !== undefined && String(q).trim() !== '' ? Number(q) : null,
+        InitiateDate: dOnly(e.initiateDate) || new Date().toISOString().split('T')[0], EducationLevel: edu, GraduationYear: gy,
+        UniversityName: T(e.universityName) || null, Specialization: SPEC_LEVELS.some(x => edu.includes(x)) ? T(e.specialization) : '',
+        Name: T(e.name), FatherName: T(e.fatherName), GrandFatherName: T(e.grandFatherName), FathersGrandFatherName: T(e.fathersGrandFatherName),
+        SurName: T(e.surName), MotherName: T(e.motherName), MothersFatherName: T(e.mothersFatherName), MothersGrandFatherName: T(e.mothersGrandFatherName),
+        ImageUrl: e.imageUrl || '', DateOfBirth: dOnly(e.dateOfBirth) || new Date().toISOString().split('T')[0], Gender: Number(e.gender) || 1,
+        Nationality: T(e.nationality), CountryOfBirth: T(e.countryOfBirth), HomeTown: T(e.homeTown), IdentificationId: 0,
+        Identification: {
+          IdNumber: T(id.idNumber).trim(), IssuingCountry: T(id.issuingCountry) || 'Iraq', IdType: id.idType != null ? Number(id.idType) : 0,
+          nameOfDocument: id.nameOfDocument || undefined, recordNumber: id.recordNumber || undefined, pageNumber: id.pageNumber || undefined,
+          issuer: id.issuer || undefined, issuingDate: dOnly(id.issuingDate),
+        },
+        FatherIdentificationId: null,
+        FatherIdentification: fid ? {
+          IdNumber: T(fid.idNumber), IssuingCountry: T(fid.issuingCountry) || 'Iraq', IdType: fid.idType != null ? Number(fid.idType) : 0,
+          nameOfDocument: fid.nameOfDocument || undefined, recordNumber: fid.recordNumber || undefined, pageNumber: fid.pageNumber || undefined,
+          issuer: fid.issuer || undefined, issuingDate: dOnly(fid.issuingDate),
+        } : null,
+        MotherTongue: T(e.motherTongue) || 'العربية', MaritalStatus: e.maritalStatus || '', BloodGroup: e.bloodGroup || '', Religion: e.religion || '',
+        HomePhoneNumber: e.homePhoneNumber || '', Status: e.status === 1 ? 1 : 2, Notes: e.notes || '',
+        SpecialNeedsInformation: e.specialNeedsInformation || null, EmergencyContactName: e.emergencyContactName || null,
+        EmergencyContactRelationship: e.emergencyContactRelationship || null, EmergencyContactPhoneNumber: e.emergencyContactPhoneNumber || null,
+        Address: {
+          AddressType: 1, Town: T(a.town), Area: T(a.area), Quarter: T(a.quarter), Street: T(a.street), ClosestLocation: T(a.closestLocation),
+          countryStructureId: a.countryStructureId || 1, Latitude: '0', Longitude: '0', ApartmentNumber: a.apartmentNumber || '', BuildingNumber: a.buildingNumber || '',
+          Address1: a.branch || a.address1 || '', Address2: a.neighborhood || a.address2 || '', SchoolPhoneNumber: a.schoolPhoneNumber || '',
+          MobilePhoneNumber: a.mobilePhoneNumber || '', Email: a.email || '', Fax: '', Website: a.website || '',
+        },
+        AgeExceptionReason: e.ageExceptionReason || null, AgeExceptionAttachmentUrl: e.ageExceptionAttachmentUrl || null,
+        EmploymentStatuses: [{
+          StatusType: status || 'مستمر', DisEngagementDate: null, MinistryOfficialDocumentNumber: null, Reason: (st && st.reason) || null,
+          AssignedEntityName: String((st && st.assignedEntityName) || '').trim() || null, CurrentBelongToEntityId: e.currentBelongToEntityId || 1,
+        }],
+        IsCurrentlyActive: !status || status === 'مستمر', CurrentBelongToEntityId: e.currentBelongToEntityId || 1,
+        CurrentEmploymentPosition: e.currentEmploymentPosition || '', CurrentPosition: e.currentPosition || null,
+      };
+    }
+    async function emisSend(method, path, body) {
+      const r = await fetch('/api' + path, {
+        method, headers: { Authorization: 'Bearer ' + emisToken(), Accept: 'application/json, text/plain, */*', ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }) },
+        body: body instanceof FormData ? body : JSON.stringify(body),
+      });
+      const txt = await r.text();
+      let j = null; try { j = JSON.parse(txt); } catch { /* ignore */ }
+      if (!r.ok) {
+        let m = (j && (j.message || j.error || j.title)) || txt.slice(0, 200) || ('HTTP ' + r.status);
+        if (j && j.errors) { try { m += ' ' + JSON.stringify(j.errors).slice(0, 300); } catch { /* ignore */ } }
+        throw new Error(m);
+      }
+      return j;
+    }
+    window.__emisSaveOne = (kind, id, changes, imageData) => {
+      (async () => {
+        const out = o => gmSet('emis_save_v1', JSON.stringify({ kind, id, ...o, t: Date.now() }));
+        try {
+          const staff = kind === 'staff';
+          const get = () => emisApi((staff ? '/employee/getemployee/' : '/student/getstudent/') + id).then(unwrap);
+          const cur = await get();
+          if (!cur || cur.id == null) throw new Error('تعذّرت قراءة السجل من EMIS');
+          const rec = JSON.parse(JSON.stringify(cur));
+          const ch = changes || {};
+          for (const p of Object.keys(ch)) {
+            let v = ch[p];
+            const old = p === '_status' ? undefined : getPath(cur, p);
+            if (typeof old === 'number' && v !== '' && v != null && !isNaN(Number(v))) v = Number(v);
+            else if (typeof old === 'boolean') v = v === true || v === 'true';
+            else if (/^(gender|identification\.idType)$/.test(p) && v !== '') v = Number(v);
+            setPath(rec, p, v);
+          }
+          // رقم الهوية الجديد يجب أن يكون غير مستخدم
+          const newId = ch['identification.idNumber'];
+          if (newId && String(newId) !== String(getPath(cur, 'identification.idNumber') || '')) {
+            const chk = await emisApi((staff ? '/employee' : '/student') + '/checknationalidnumber?value=' + encodeURIComponent(newId));
+            if (chk && chk.isUnique === false) throw new Error('رقم الهوية ' + newId + ' مستخدم مسبقاً في EMIS');
+          }
+          // الصورة: تُرفع أولاً كما في EMIS ثم يُحفظ رابطها في السجل
+          if (imageData) {
+            const m = String(imageData).match(/^data:([^;]+);base64,(.*)$/);
+            if (!m) throw new Error('صيغة الصورة غير صحيحة');
+            const bin = atob(m[2]);
+            const u8 = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+            const fd = new FormData();
+            fd.append('image', new Blob([u8], { type: m[1] }), 'photo.' + (m[1].split('/')[1] || 'jpg'));
+            const up = await emisSend('POST', (staff ? '/employee' : '/student') + '/uploadimage', fd);
+            const url = up && (up.imageUrl || (up.data && up.data.imageUrl));
+            if (!url) throw new Error('لم يُرجع EMIS رابط الصورة');
+            rec.imageUrl = String(url).split('?')[0];
+            if (rec.userDetails && typeof rec.userDetails === 'object') rec.userDetails.imageUrl = rec.imageUrl;
+          }
+          if (staff) {
+            await emisSend('PUT', '/employee/updateemployee', employeePayload(rec));
+          } else {
+            const o = { ...rec, dateOfBirth: dOnly(rec.dateOfBirth), identification: { ...(rec.identification || {}) } };
+            o.identification.issuingDate = dOnly(o.identification.issuingDate);
+            if (o.fatherIdentification && o.fatherIdentification.issuingDate) o.fatherIdentification = { ...o.fatherIdentification, issuingDate: dOnly(o.fatherIdentification.issuingDate) };
+            await emisApi('/student/updatestudent', o);
+          }
+          // إعادة القراءة للتأكد مما حُفظ فعلاً
+          const after = await get();
+          const u = imgUrlOf(after);
+          out({ ok: true, data: after, image: imageData ? await readImage(u) : undefined, hasImage: !!u });
+        } catch (e) {
+          out({ ok: false, error: (e && e.message) || String(e) });
+        }
+      })();
+      return true;
+    };
+
     window.__emisGetOne = (kind, id) => {
       (async () => {
         const out = o => gmSet('emis_one_v1', JSON.stringify({ kind, id, ...o, t: Date.now() }));
@@ -3911,21 +4073,12 @@
           const data = j && typeof j === 'object' && !Array.isArray(j) && j.data && j.data.id != null ? j.data : j;
           if (!data || data.id == null) throw new Error('لم يُرجع EMIS معلومات');
           const opts = {};
-          for (const n of ['Gender', 'IdentificationType', 'حالة الاقتصادية', 'الديانة', 'بلد الولادة']) opts[n] = await optMap(n);
-          // الصورة: تُقرأ بتسجيل دخول EMIS وتُرسل للتطبيق كصورة مضمّنة
-          let image = '';
-          const u = String((data.userDetails && data.userDetails.imageUrl) || data.imageUrl || '');
-          if (u) {
-            try {
-              const url = /^https?:/.test(u) ? u : u.startsWith('/') ? u : '/api/' + u;
-              const r = await fetch(url, { headers: { Authorization: 'Bearer ' + emisToken() } });
-              if (r.ok) {
-                const b = await r.blob();
-                if (b.size < 900000) image = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(String(fr.result || '')); fr.onerror = () => res(''); fr.readAsDataURL(b); });
-              }
-            } catch { /* ignore */ }
-          }
-          out({ data, opts, image, hasImage: !!u });
+          const names = ['Gender', 'IdentificationType', 'بلد الولادة', 'بلد الإصدار', 'لغة', 'فصيلة الدم', 'الديانة', 'الحالة الاجتماعية'];
+          if (kind === 'staff') names.push('نوع الوظيفة', 'تحصیل الدراسي');
+          else names.push('حالة الاقتصادية');
+          for (const n of names) opts[n] = await optMap(n);
+          const u = imgUrlOf(data);
+          out({ data, opts, image: await readImage(u), hasImage: !!u });
         } catch (e) {
           out({ error: (e && e.message) || String(e) });
         }

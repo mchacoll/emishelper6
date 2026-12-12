@@ -20,7 +20,9 @@ import { form6DocxBase64, sixthGrade } from './src/form6';
 import { gradeSheetDocxBase64, SHEET_TITLE, type SheetKind, sheetGrades } from './src/gradesheets';
 import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
-import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow } from './src/PeopleScreen';
+import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
+import { HomeScreen, type HomeCounts, type HomeKey } from './src/HomeScreen';
+import { missingFields, rawValue, STAFF_SECTIONS, withStatus } from './src/emisFields';
 import { SheetPicker, type ToolKey, ToolsScreen } from './src/ToolsScreen';
 import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows, studentName } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
@@ -76,6 +78,7 @@ const K_SEND = 'emis_send_req_v1';
 const K_UPD = 'emis_upd_req_v1';
 const K_BACKUP = 'emis_backup_before_edit_v1';
 const K_AUDIT = 'emis_audit_v1';
+const K_HOME_APP = 'app_home_counts_v1'; // (v8.58) أرقام الصفحة الرئيسية (أعداد فقط)
 const K_CACHE_APP = 'emis_cache_app_v1'; // (v8.34) نسخة بيانات EMIS لكل مدرسة في الهاتف
 const CACHE_MAX_AGE = 6 * 3600 * 1000;
 // مفاتيح للتطبيق فقط: لا تُمرَّر بين الصفحتين
@@ -123,8 +126,15 @@ function Main() {
   const [moving, setMoving] = useState<number | null>(null);
   const [sharing, setSharing] = useState<number | null>(null);
   const [showTools, setShowTools] = useState(false);
+  const showToolsRef = useRef(false);
+  showToolsRef.current = showTools;
+  const [people, setPeople] = useState<PeopleState>({ visible: false, kind: 'staff', loading: false, rows: [] });
+  const peopleOn = people.visible;
   // (v8.51) الصفحة الظاهرة فوق الشريط السفلي
-  const page: 'web' | 'tools' | 'settings' = showSettings ? 'settings' : showTools ? 'tools' : 'web';
+  // (v8.58) الرئيسية، وإدارة الموظفين/الطلاب صفحات داخل التطبيق أيضاً
+  const [showHome, setShowHome] = useState(true);
+  const [homeCounts, setHomeCounts] = useState<HomeCounts>({});
+  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' = showSettings ? 'settings' : peopleOn ? 'people' : showTools ? 'tools' : showHome ? 'home' : 'web';
   const pageRef = useRef(page);
   pageRef.current = page;
   const [sheetPick, setSheetPick] = useState<{ kind: SheetKind; options: { key: string; label: string; count: number }[]; rows: RosterRow[] } | null>(null);
@@ -148,7 +158,6 @@ function Main() {
   const [errors, setErrors] = useState<LogLine[]>([]);
   const [reloadKey, setReloadKey] = useState({ site: 0, emis: 0 });
   const [loading, setLoading] = useState<Record<Pane, boolean>>({ site: true, emis: true });
-  const [people, setPeople] = useState<PeopleState>({ visible: false, kind: 'staff', loading: false, rows: [] });
   const peopleRef = useRef(people);
   peopleRef.current = people;
   const toolsBack = useRef<(() => boolean) | null>(null);
@@ -846,6 +855,7 @@ function Main() {
             if (m.k === 'emis_rec_v1') return void (str && onRec(str));
             if (m.k === 'emis_staff_v1') return void (str && onStaff(str));
             if (m.k === 'emis_one_v1') return void (str && onOne(str));
+            if (m.k === 'emis_save_v1') return void (str && onSaveResult(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
           }
@@ -871,6 +881,16 @@ function Main() {
       if (pageRef.current !== 'web') {
         // (v8.57) داخل قسم في الأدوات: الرجوع إلى الأقسام أولاً
         if (pageRef.current === 'tools' && toolsBack.current?.()) return true;
+        if (pageRef.current === 'people') {
+          if (peopleRef.current.one) setPeople(p => ({ ...p, one: undefined }));
+          else {
+            setPeople(p => ({ ...p, visible: false }));
+            if (!showToolsRef.current) setShowHome(true);
+          }
+          return true;
+        }
+        if (pageRef.current === 'home') return false;
+        if (pageRef.current === 'tools') setShowHome(true);
         setShowTools(false);
         setShowSettings(false);
         return true;
@@ -884,7 +904,9 @@ function Main() {
         views[p].current?.goBack();
         return true;
       }
-      return false;
+      // (v8.58) من الموقع أو EMIS: الرجوع إلى الرئيسية
+      setShowHome(true);
+      return true;
     });
     return () => sub.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1095,6 +1117,35 @@ function Main() {
       .filter(r => !r.failed && r.id != null)
       .map(r => ({ id: Number(r.id), name: studentName(r, '4') || r.full || '', sub: [r.stage, r.room].filter(Boolean).join(' · '), tags: [], group: r.stage || 'بدون صف' }))
       .sort((a, b) => a.group.localeCompare(b.group, 'ar') || a.name.localeCompare(b.name, 'ar'));
+  // أي انتقال إلى الموقع أو EMIS (من أي مكان في التطبيق) يُخفي الرئيسية
+  const firstActive = useRef(true);
+  useEffect(() => {
+    if (firstActive.current) {
+      firstActive.current = false;
+      return;
+    }
+    setShowHome(false);
+  }, [active]);
+  const saveHome = (c: Partial<HomeCounts>) =>
+    setHomeCounts(h => {
+      const n = { ...h, ...c };
+      AsyncStorage.setItem(K_HOME_APP, JSON.stringify(n)).catch(() => {});
+      return n;
+    });
+  useEffect(() => {
+    AsyncStorage.getItem(K_HOME_APP)
+      .then(v => v && setHomeCounts(JSON.parse(v)))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (roster.rows) saveHome({ students: roster.rows.filter(r => !r.failed).length });
+  }, [roster.rows]);
+  // فتح القائمة: بدون قراءة جديدة إن كانت مقروءة من قبل
+  const openPeople = (kind: PeopleKind) => {
+    setShowSettings(false);
+    if (peopleRef.current.kind === kind && peopleRef.current.rows.length && !peopleRef.current.error) return setPeople(p => ({ ...p, visible: true, one: undefined }));
+    loadPeople(kind);
+  };
   const loadPeople = (kind: PeopleKind) => {
     setPeople(p => ({ visible: true, kind, loading: true, rows: p.kind === kind ? p.rows : [], school: roster.school }));
     if (kind === 'staff') {
@@ -1111,22 +1162,41 @@ function Main() {
     });
   };
   const onStaff = (raw: string) => {
-    let r: { running?: boolean; error?: string; rows?: { id: number; name: string; isTeacher: boolean; classification: string; status: string; type: string; job: string }[] };
+    let r: { running?: boolean; error?: string; rows?: { id: number; name: string; isTeacher: boolean; classification: string; status: string; type: string; job: string; rec?: unknown }[] };
     try {
       r = JSON.parse(raw);
     } catch {
       return;
     }
-    if (r.running) return;
-    if (r.error || !r.rows) return setPeople(p => ({ ...p, loading: false, error: r.error || 'تعذّرت القراءة' }));
-    const rows: PersonRow[] = r.rows
-      .map(e => ({ id: e.id, name: e.name, sub: [e.isTeacher ? 'معلم' : e.job || 'موظف', e.classification].filter(Boolean).join(' · '), tags: [e.type, e.status].filter(Boolean), group: e.isTeacher ? 'معلمون' : 'إداريون' }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-    setPeople(p => ({ ...p, loading: false, error: undefined, rows }));
+    if (r.error) return setPeople(p => ({ ...p, loading: false, details: false, error: r.error || 'تعذّرت القراءة' }));
+    if (!r.rows) return;
+    const rows: PersonRow[] = r.rows.map(e => staffRow(e)).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+    setPeople(p => ({ ...p, loading: false, details: !!r.running, error: undefined, rows }));
+    if (!r.running) saveHome({ teachers: rows.filter(x => x.teacher).length, staff: rows.filter(x => !x.teacher).length });
+  };
+  // (v8.58) سطر الموظف في القائمة: الاختصاص والتحصيل والمنصب والصورة والحقول الناقصة من سجله في EMIS
+  const staffRow = (e: { id: number; name: string; isTeacher: boolean; classification?: string; job?: string; rec?: unknown }): PersonRow => {
+    const rec = e.rec ? withStatus(e.rec) : undefined;
+    const get = (path: string) => (rec ? rawValue(rec, { label: '', get: [path], ed: 'text' }) : '');
+    const teacher = rec ? (get('isTeacher') ? get('isTeacher') === 'true' : e.isTeacher) : e.isTeacher;
+    const spec = get('specialization');
+    const role = get('currentPosition') || get('employeeCategory') || e.classification || '';
+    return {
+      id: e.id,
+      name: e.name,
+      teacher,
+      group: teacher ? 'معلمون' : 'إداريون',
+      sub: [teacher ? 'معلم' : get('jobDesignation') || e.job || 'موظف', spec].filter(Boolean).join(' · '),
+      tags: [get('educationLevel'), role].filter(Boolean),
+      rec,
+      miss: rec ? missingFields(rec, STAFF_SECTIONS).length : undefined,
+      hasImage: rec ? !!get('imageUrl') : undefined,
+    };
   };
   const openPerson = (id: number) => {
     const kind = peopleRef.current.kind === 'staff' ? 'staff' : 'student';
-    setPeople(p => ({ ...p, one: { id, loading: true } }));
+    const row = peopleRef.current.rows.find(r => r.id === id);
+    setPeople(p => ({ ...p, one: { id, loading: true, data: row?.rec } }));
     emisRef.current?.injectJavaScript(`window.__emisGetOne&&window.__emisGetOne(${JSON.stringify(kind)},${Number(id)});true;`);
   };
   const onOne = (raw: string) => {
@@ -1136,7 +1206,62 @@ function Main() {
     } catch {
       return;
     }
-    setPeople(p => (p.one && p.one.id === r.id ? { ...p, one: { id: p.one.id, loading: false, error: r.error, data: r.data, opts: r.opts, image: r.image, hasImage: r.hasImage } } : p));
+    setPeople(p =>
+      p.one && p.one.id === r.id
+        ? { ...p, one: { ...p.one, loading: false, error: r.error, data: r.data ? withStatus(r.data) : p.one.data, opts: r.opts || p.one.opts, image: r.image, hasImage: r.hasImage } }
+        : p,
+    );
+  };
+  // (v8.58) حفظ تعديل شخص واحد في EMIS (بعد المراجعة)
+  const savePerson = (changes: SaveChange[], image: string | null) => {
+    const one = peopleRef.current.one;
+    if (!one) return;
+    const kind = peopleRef.current.kind === 'staff' ? 'staff' : 'student';
+    const ch: Record<string, string | boolean> = {};
+    changes.forEach(c => (ch[c.path] = c.value));
+    setPeople(p => (p.one ? { ...p, one: { ...p.one, saving: true, saveError: undefined } } : p));
+    if (personTimer.current) clearTimeout(personTimer.current);
+    personTimer.current = setTimeout(() => setPeople(p => (p.one?.saving ? { ...p, one: { ...p.one, saving: false, saveError: 'EMIS لا يرد — تحقق من EMIS قبل إعادة المحاولة' } } : p)), 90000);
+    emisRef.current?.injectJavaScript(`window.__emisSaveOne&&window.__emisSaveOne(${JSON.stringify(kind)},${Number(one.id)},${JSON.stringify(ch)},${JSON.stringify(image || '')});true;`);
+  };
+  const personTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onSaveResult = (raw: string) => {
+    let r: { id?: number; ok?: boolean; error?: string; data?: unknown; image?: string; hasImage?: boolean };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (personTimer.current) clearTimeout(personTimer.current);
+    setPeople(p => {
+      if (!p.one || p.one.id !== r.id) return p;
+      if (!r.ok) return { ...p, one: { ...p.one, saving: false, saveError: r.error || 'فشل الحفظ' } };
+      const data = withStatus(r.data);
+      const one = { ...p.one, saving: false, saveError: undefined, savedAt: Date.now(), data, image: r.image || p.one.image, hasImage: r.hasImage };
+      const rows =
+        p.kind === 'staff'
+          ? p.rows.map(x => (x.id === r.id ? staffRow({ id: x.id, name: x.name, isTeacher: !!x.teacher, rec: data }) : x))
+          : p.rows;
+      return { ...p, rows, one };
+    });
+    if (r.ok) toast('تم الحفظ في EMIS');
+  };
+  // صورة من الهاتف (حد EMIS: 2 ميغابايت)
+  const pickImage = async (): Promise<string | null> => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true, multiple: false });
+      if (res.canceled || !res.assets?.length) return null;
+      const a = res.assets[0];
+      if (a.size && a.size > 2 * 1024 * 1024) {
+        Alert.alert('الصورة كبيرة', 'حجم الصورة أكبر من 2 ميغابايت (حد EMIS). اختر صورة أصغر.');
+        return null;
+      }
+      const b64 = await FileSystem.readAsStringAsync(a.uri, { encoding: FileSystem.EncodingType.Base64 });
+      return `data:${a.mimeType || 'image/jpeg'};base64,${b64}`;
+    } catch (e) {
+      toast('تعذّر فتح الصورة');
+      return null;
+    }
   };
 
   /* ===================== (v8.55) سحب حقول EMIS ===================== */
@@ -1218,8 +1343,8 @@ function Main() {
     else if (k === 'sheet14') startSheet('14');
     else if (k === 'sheetGen') startSheet('gen');
     else if (k === 'emisRec') toggleRec();
-    else if (k === 'staff') loadPeople('staff');
-    else if (k === 'studentFiles') loadPeople('students');
+    else if (k === 'staff') openPeople('staff');
+    else if (k === 'studentFiles') openPeople('students');
     else if (k === 'sheetWj') startSheet('wj');
     else if (k === 'roster') openRoster();
     else if (k === 'stats') startStats();
@@ -1800,6 +1925,29 @@ function Main() {
 
   const split = false; // (v8.24) حُذف «عرض الشاشتين معاً»
 
+  /* (v8.58) التنقل بين الصفحات الرئيسية (الشريط السفلي والصفحة الرئيسية) */
+  const goHome = (k: HomeKey | 'home') => {
+    const hideAll = () => {
+      setShowTools(false);
+      setShowSettings(false);
+      setPeople(p => (p.visible ? { ...p, visible: false, one: undefined } : p));
+    };
+    if (k === 'settings') return setShowSettings(true);
+    hideAll();
+    if (k === 'home') return setShowHome(true);
+    if (k === 'tools') {
+      setShowHome(false);
+      return setShowTools(true);
+    }
+    if (k === 'staff' || k === 'students') return openPeople(k);
+    setShowHome(false);
+    if (k === 'emis' && emisStale.current) {
+      emisStale.current = false;
+      emisRef.current?.injectJavaScript('location.reload();true;');
+    }
+    setActive(k === 'emis' ? 'emis' : 'site');
+  };
+
   const renderPane = (p: Pane) => {
     const url = normUrl(p === 'site' ? settings.siteUrl : settings.emisUrl);
     const desktop = p === 'emis' && settings.desktopEmis;
@@ -1894,9 +2042,27 @@ function Main() {
 
 
         {/* (v8.51) صفحتا الأدوات والإعدادات داخل التطبيق (فوق الصفحات، تحت الشريط السفلي) */}
+        {showHome ? (
+          <View style={[styles.stacked, { zIndex: 19, elevation: 19, backgroundColor: colors.bg }]}>
+            <HomeScreen school={roster.school} counts={homeCounts} emisOk={emisOk} updateBadge={!!pendingUpdate} onGo={goHome} />
+          </View>
+        ) : null}
         {showTools ? (
           <View style={[styles.stacked, { zIndex: 20, elevation: 20, backgroundColor: colors.bg }]}>
             <ToolsScreen inline visible onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} recOn={recOn} backRef={toolsBack} />
+          </View>
+        ) : null}
+        {people.visible ? (
+          <View style={[styles.stacked, { zIndex: 20.5, elevation: 20.5, backgroundColor: colors.bg }]}>
+            <PeopleScreen
+              state={people}
+              onBack={people.kind === 'students' || showTools ? () => setPeople(p => ({ ...p, visible: false, one: undefined })) : undefined}
+              onRefresh={() => loadPeople(people.kind)}
+              onOpen={openPerson}
+              onCloseOne={() => setPeople(p => ({ ...p, one: undefined }))}
+              onSave={savePerson}
+              onPickImage={pickImage}
+            />
           </View>
         ) : null}
         {showSettings ? (
@@ -1999,49 +2165,12 @@ function Main() {
 
       {/* (v8.51) الشريط السفلي للتنقل */}
       <SafeAreaView edges={['bottom']} style={styles.nav}>
-        <NavItem
-          icon="school-outline"
-          label="الطلاب"
-          on={page === 'web' && active !== 'emis'}
-          onPress={() => {
-            setShowTools(false);
-            setShowSettings(false);
-            setActive('site');
-          }}
-        />
-        <NavItem
-          icon="bank-outline"
-          label="EMIS"
-          on={page === 'web' && active === 'emis'}
-          onPress={() => {
-            setShowTools(false);
-            setShowSettings(false);
-            if (emisStale.current) {
-              emisStale.current = false;
-              emisRef.current?.injectJavaScript('location.reload();true;');
-            }
-            setActive('emis');
-          }}
-        />
-        <NavItem
-          icon="toolbox-outline"
-          label="الأدوات"
-          on={page === 'tools'}
-          onPress={() => {
-            setShowSettings(false);
-            setShowTools(true);
-          }}
-        />
-        <NavItem
-          icon="cog-outline"
-          label="الإعدادات"
-          badge={!!pendingUpdate}
-          on={page === 'settings'}
-          onPress={() => {
-            setShowTools(false);
-            setShowSettings(true);
-          }}
-        />
+        <NavItem icon="home-outline" label="الرئيسية" on={page === 'home'} onPress={() => goHome('home')} />
+        <NavItem icon="web" label="الموقع" on={page === 'web' && active !== 'emis'} onPress={() => goHome('site')} />
+        <NavItem icon="bank-outline" label="EMIS" on={page === 'web' && active === 'emis'} onPress={() => goHome('emis')} />
+        <NavItem icon="toolbox-outline" label="الأدوات" on={page === 'tools'} onPress={() => goHome('tools')} />
+        <NavItem icon="account-tie-outline" label="الموظفون" on={page === 'people' && people.kind === 'staff'} onPress={() => goHome('staff')} />
+        <NavItem icon="cog-outline" label="الإعدادات" badge={!!pendingUpdate} on={page === 'settings'} onPress={() => goHome('settings')} />
       </SafeAreaView>
 
       <PreviewModal preview={preview} onCancel={previewCancel} onSend={previewSend} />
@@ -2118,13 +2247,6 @@ function Main() {
         onStop={() => emisRef.current?.injectJavaScript('window.__emisRosterStop=true;true;')}
         onExport={exportRoster}
         onForm6={() => exportForm6()}
-      />
-      <PeopleScreen
-        state={people}
-        onClose={() => setPeople(p => ({ ...p, visible: false, one: undefined }))}
-        onRefresh={() => loadPeople(people.kind)}
-        onOpen={openPerson}
-        onCloseOne={() => setPeople(p => ({ ...p, one: undefined }))}
       />
       <QeedScreen
         state={qeed}

@@ -1,170 +1,240 @@
-/* (v8.56) حقول ملف الموظف والطالب كما هي في EMIS: الأسماء العربية من ترجمة موقع EMIS نفسه،
-   والتبويبات بنفس ترتيبه. كل حقل يُقرأ من سجل EMIS (getemployee / getstudent) */
+/* (v8.58) حقول ملف الموظف والطالب كما هي في EMIS، مرتبة بأقسام استمارة EMIS (أولاً … رابعاً) في صفحة واحدة.
+   لكل حقل نوع تعديله كما في EMIS: اختيار من قائمة EMIS، أو كتابة، أو تاريخ… */
 
-export type Fmt = 'date' | 'year' | 'bool' | { opt: string };
-export type FieldSpec = { label: string; get: string[]; fmt?: Fmt; important?: boolean };
-export type TabSpec = { title: string; groups: { title: string; fields: FieldSpec[] }[] };
+export type Edit = 'text' | 'num' | 'phone' | 'date' | 'year' | 'bool' | 'ro' | 'classification' | { list: string } | { opts: string[] };
+export type FieldSpec = { label: string; get: string[]; ed: Edit; important?: boolean };
+export type Section = { title: string; fields: FieldSpec[] };
+export type Opts = Record<string, [string, string][]>;
 
-const f = (label: string, get: string | string[], fmt?: Fmt, important = false): FieldSpec => ({ label, get: Array.isArray(get) ? get : [get], fmt, important });
+const f = (label: string, get: string | string[], ed: Edit = 'text', important = false): FieldSpec => ({ label, get: Array.isArray(get) ? get : [get], ed, important });
 
-// المعلومات الرئيسية والشخصية (مشتركة بين الموظف والطالب في EMIS)
-const personal = (who: 'staff' | 'student'): TabSpec => ({
-  title: 'المعلومات الرئيسية والشخصية',
-  groups: [
-    {
-      title: 'الاسم',
-      fields: [
-        f('الإسم', 'name', undefined, true),
-        f('إسم الأب', 'fatherName', undefined, true),
-        f('اسم الجد', 'grandFatherName', undefined, true),
-        f('اسم جد الأب', 'fathersGrandFatherName', undefined, true),
-        f('اللقب', 'surName'),
-        f('إسم الأم', 'motherName', undefined, true),
-        f('اسم والد الأم', 'mothersFatherName', undefined, true),
-        f('اسم جد الأم', 'mothersGrandFatherName'),
-      ],
-    },
-    {
-      title: 'الهوية',
-      fields: [
-        f('نوع الهوية', 'identification.idType', { opt: 'IdentificationType' }, true),
-        f('رقم الهوية', 'identification.idNumber', undefined, true),
-        f('بلد الإصدار', 'identification.issuingCountry'),
-        f('جهة الإصدار', 'identification.issuer'),
-        f('تاريخ الإصدار', 'identification.issuingDate', 'date'),
-        f('رقم السجل', 'identification.recordNumber'),
-        f('رقم الصحیفة', 'identification.pageNumber'),
-        f('الرقم العائلي', 'familyNumber'),
-      ],
-    },
-    {
-      title: 'المعلومات الشخصية',
-      fields: [
-        f('تاريخ التولّد', 'dateOfBirth', 'date', true),
-        f('محل الولادة', 'countryOfBirth'),
-        f('الجنس', 'gender', { opt: 'Gender' }, true),
-        f('الجنسية', 'nationality', { opt: 'بلد الولادة' }, true),
-        f('مسقط الرأس', 'homeTown'),
-        f('اللغة الأم', 'motherTongue'),
-        ...(who === 'staff' ? [f('الحالة الاجتماعية', 'maritalStatus')] : []),
-        f('فئة الدم', 'bloodGroup'),
-        f('الديانة', 'religion', { opt: 'الديانة' }, true),
-        f('رقم الهاتف', ['homePhoneNumber', 'address.mobilePhoneNumber'], undefined, true),
-        f('ملاحظات', 'notes'),
-      ],
-    },
-  ],
-});
+// قوائم ثابتة في صفحة الموظف في EMIS نفسها
+export const EMPLOYMENT_TYPES = ['ملاك دائم', 'عقد', 'محاضر مجاني', 'محاضر بآجر', 'مكلف او منسبي من خارج الوزاراة'];
+export const EMPLOYEE_CATEGORIES = ['تدريسي', 'مرشد تربوي', 'إداري', 'فني', 'خدمي'];
+export const GRADES = ['الدرجة العاشرة', 'الدرجة التاسعة', 'الدرجة الثامنة', 'الدرجة السابعة', 'الدرجة السادسة', 'الدرجة الخامسة', 'الدرجة الرابعة', 'الدرجة الثالثة', 'الدرجة الثانية', 'الدرجة الأولى'];
+export const STATUSES = ['مستمر', 'متقاعد', 'مفصول', 'متوفى', 'استقالة', 'منقول الى وزارة أخرى', 'العزل', 'تفرغ جزئي', 'مكلف او منسب من وزارة التربية الى جهات أخرى', 'في إجازة دراسية', 'في إجازة مرضية ', 'في إجازة اعتيادية اعتيادية ', 'في إجازة أمومة', 'في إجازة الحج', 'في إجازة الزواج', 'في إجازة سنة بدون راتب ', 'في إجازة معين متفرغ ', 'في إجازة مصاحبة ', 'في إجازة لقب علمي ', 'في إجازة خمسة سنوات ', 'في إجازة 51 يوم بعد الوضع', 'في إجازة 21 يوم قبل الوضع', 'في إجازة العدة '];
+export const POSITIONS = ['مدير مدرسة', 'معاون', 'معلم', 'مدرس', 'إداري', 'مشرف', 'مرشد', 'معاون مصحح', 'غير ذلك'];
+const CLASS_PERM = ['موظف', 'معلم'];
+const CLASS_CONTRACT = ['موظف بعقد', 'محاضر بعقد'];
 
-const address = (phoneLabel: string): { title: string; fields: FieldSpec[] } => ({
-  title: 'العنوان',
+const names: Section = {
+  title: 'أولاً: معلومات الاسم والنسب',
   fields: [
-    f('المدينة/القرية', 'address.town', undefined, true),
-    f('الحي', 'address.area', undefined, true),
-    f('المحلة', 'address.quarter'),
-    f('زقاق', 'address.street'),
-    f('أقرب نقطة دالة', 'address.closestLocation', undefined, true),
-    f(phoneLabel, 'address.mobilePhoneNumber'),
-    f('البريد الإلكتروني', 'address.email'),
+    f('الاسم', 'name', 'text', true),
+    f('اسم الأب', 'fatherName', 'text', true),
+    f('اسم والد الأب', 'grandFatherName', 'text', true),
+    f('اسم جد الأب', 'fathersGrandFatherName', 'text', true),
+    f('اللقب', 'surName'),
+    f('اسم الأم', 'motherName', 'text', true),
+    f('اسم والد الأم', 'mothersFatherName', 'text', true),
+    f('اسم جد الأم', 'mothersGrandFatherName'),
+    f('تاريخ الولادة', 'dateOfBirth', 'date', true),
   ],
-});
+};
 
-export const STAFF_TABS: TabSpec[] = [
-  personal('staff'),
+const EMPLOYMENT_TYPE_FIELD = f('نوع التوظيف', 'employmentType', { opts: EMPLOYMENT_TYPES }, true);
+
+export const STAFF_SECTIONS: Section[] = [
+  names,
   {
-    title: 'بيانات الموظف والعنوان',
-    groups: [
-      {
-        title: 'البيانات الوظيفية',
-        fields: [
-          f('نوع التوظيف', 'employmentType', undefined, true),
-          f('نوع الموظف', 'employeeCategory'),
-          f('المسمى الوظيفي', 'jobDesignation', undefined, true),
-          f('الدرجة الوظيفية', 'employmentGrade'),
-          f('النصاب الأسبوعي', 'weeklyTeachingQuota'),
-          f('التصنيف', 'classification', undefined, true),
-          f('العنوان الوظيفي', 'currentEmploymentPosition'),
-          f('المنصب الحالي', 'currentPosition'),
-          f('تاريخ اول تعيين للموظف', 'initiateDate', 'date', true),
-        ],
-      },
-      {
-        title: 'التحصيل الدراسي',
-        fields: [
-          f('اخر التحصيل الدراسي المحتسب', 'educationLevel', undefined, true),
-          f('إسم الكلية / المعهد', 'universityName'),
-          f('تصنيف الكلية / المعهد', 'universityCategory'),
-          f('سنة التخرج', 'graduationYear', 'year'),
-          f('الإختصاص', 'specialization', undefined, true),
-        ],
-      },
-      {
-        title: 'الحالات الطارئة',
-        fields: [
-          f('معلومات ذوي الاحتياجات الخاصة إن وجدت', 'specialNeedsInformation'),
-          f('اسم جهة الاتصال في الحالات الطارئة', 'emergencyContactName'),
-          f('صلة جهة الاتصال', 'emergencyContactRelationship'),
-          f('رقم هاتف جهة الاتصال في الحالات الطارئة', 'emergencyContactPhoneNumber'),
-        ],
-      },
-      address('رقم هاتف المعلم'),
+    title: 'ثانياً: وثيقة التعريف والبيانات الشخصية',
+    fields: [
+      f('نوع الهوية', 'identification.idType', { list: 'IdentificationType' }, true),
+      f('رقم الموحدة / الجنسية', 'identification.idNumber', 'text', true),
+      f('بلد الإصدار', 'identification.issuingCountry', { list: 'بلد الإصدار' }),
+      f('السجل', 'identification.recordNumber'),
+      f('الصحيفة', 'identification.pageNumber'),
+      f('الرقم العائلي', 'familyNumber'),
+      f('الرقم الوظيفي', 'employeeIdNumber'),
+      f('الجنس', 'gender', { list: 'Gender' }, true),
+      f('الجنسية', 'nationality', { list: 'بلد الولادة' }, true),
+      f('دولة التولد', 'countryOfBirth', { list: 'بلد الولادة' }),
+      f('مسقط الرأس', 'homeTown'),
+      f('اللغة الأم', 'motherTongue', { list: 'لغة' }),
+      f('الحالة الاجتماعية', 'maritalStatus', { list: 'الحالة الاجتماعية' }),
+      f('فئة الدم', 'bloodGroup', { list: 'فصيلة الدم' }),
+      f('الديانة', 'religion', { list: 'الديانة' }, true),
+    ],
+  },
+  {
+    title: 'ثالثاً: المعلومات الوظيفية والتحصيل الدراسي',
+    fields: [
+      EMPLOYMENT_TYPE_FIELD,
+      f('نوع الموظف', 'employeeCategory', { opts: EMPLOYEE_CATEGORIES }, true),
+      f('الحالة الوظيفية', '_status', { opts: STATUSES }),
+      f('المسمى الوظيفي', 'jobDesignation', 'text', true),
+      f('الدرجة الوظيفية', 'employmentGrade', { opts: GRADES }),
+      f('التصنيف', 'classification', 'classification'),
+      f('العنوان الوظيفي', 'currentEmploymentPosition', { list: 'نوع الوظيفة' }),
+      f('المنصب الحالي', 'currentPosition', { opts: POSITIONS }),
+      f('تاريخ أول تعيين', 'initiateDate', 'date', true),
+      f('التحصيل الدراسي', 'educationLevel', { list: 'تحصیل الدراسي' }, true),
+      f('اسم الكلية / المعهد', 'universityName'),
+      f('سنة التخرج', 'graduationYear', 'year'),
+      f('الاختصاص', 'specialization', 'text', true),
+      f('النصاب الأسبوعي', 'weeklyTeachingQuota', 'num'),
+      f('ذوي الاحتياجات الخاصة', 'specialNeedsInformation'),
+    ],
+  },
+  {
+    title: 'رابعاً: الطوارئ والسكن والاتصال',
+    fields: [
+      f('جهة الاتصال للطوارئ', 'emergencyContactName'),
+      f('صلة جهة الطوارئ', 'emergencyContactRelationship'),
+      f('رقم هاتف الطوارئ', 'emergencyContactPhoneNumber', 'phone'),
+      f('المدينة / القرية', 'address.town', 'text', true),
+      f('الحي', 'address.area', 'text', true),
+      f('المحلة', 'address.quarter'),
+      f('الزقاق', 'address.street'),
+      f('عنوان حالي', 'address.address1'),
+      f('أقرب نقطة دالة', 'address.closestLocation', 'text', true),
+      f('رقم الهاتف', ['address.mobilePhoneNumber', 'homePhoneNumber'], 'phone', true),
+      f('البريد الإلكتروني', 'address.email'),
     ],
   },
 ];
 
-export const STUDENT_TABS: TabSpec[] = [
-  personal('student'),
+export const STUDENT_SECTIONS: Section[] = [
+  names,
   {
-    title: 'معلومات الطالب والعنوان',
-    groups: [
-      {
-        title: 'المعلومات الدراسية',
-        fields: [
-          f('إسم المدرسة', ['studentInformation.schoolName', 'schoolName']),
-          f('الصف الدراسي', ['studentInformation.stageName', 'stageName', 'studentStage'], undefined, true),
-          f('الشعبة', ['studentInformation.classRoomName', 'classRoomName', 'classRoom'], undefined, true),
-          f('لغة الدراسة', ['studentInformation.studyLanguage', 'studyLanguage'], undefined, true),
-          f('المستوى المعيشي', ['studentInformation.economicLevel', 'economicLevel'], { opt: 'حالة الاقتصادية' }, true),
-          f('مشمول بمنحة الرعاية الاجتماعية؟', ['studentInformation.isCoveredBySocialWelfare', 'isCoveredBySocialWelfare'], 'bool', true),
-          f('الإحتياجات الخاصة، إن وجدت', ['studentInformation.specialNeeds', 'specialNeeds']),
-        ],
-      },
-      address('رقم الهاتف'),
+    title: 'ثانياً: وثيقة التعريف والبيانات الشخصية',
+    fields: [
+      f('نوع الهوية', 'identification.idType', { list: 'IdentificationType' }, true),
+      f('رقم الموحدة / الجنسية', 'identification.idNumber', 'text', true),
+      f('بلد الإصدار', 'identification.issuingCountry', { list: 'بلد الإصدار' }),
+      f('السجل', 'identification.recordNumber'),
+      f('الصحيفة', 'identification.pageNumber'),
+      f('الرقم الإحصائي', 'censusNumber'),
+      f('الجنس', 'gender', { list: 'Gender' }, true),
+      f('الجنسية', 'nationality', { list: 'بلد الولادة' }, true),
+      f('دولة التولد', 'countryOfBirth', { list: 'بلد الولادة' }),
+      f('مسقط الرأس', 'homeTown'),
+      f('اللغة الأم', 'motherTongue', { list: 'لغة' }),
+      f('فئة الدم', 'bloodGroup', { list: 'فصيلة الدم' }),
+      f('الديانة', 'religion', { list: 'الديانة' }, true),
+      // رقم الهاتف مرة واحدة فقط (كما في استمارة الطالب)
+      f('رقم الهاتف', ['homePhoneNumber', 'address.mobilePhoneNumber'], 'phone', true),
+    ],
+  },
+  {
+    title: 'ثالثاً: الحالة الاجتماعية والتعليمية والدراسية',
+    fields: [
+      f('لغة الدرس', ['studyLanguage', 'studentInformation.studyLanguage'], { list: 'لغة' }, true),
+      f('الاحتياجات الخاصة', ['specialNeeds', 'studentInformation.specialNeeds'], 'ro'),
+      f('المستوى المعيشي', ['economicLevel', 'studentInformation.economicLevel'], { list: 'حالة الاقتصادية' }, true),
+      f('مشمول بمنحة الرعاية الاجتماعية', ['isCoveredBySocialWelfare', 'studentInformation.isCoveredBySocialWelfare'], 'bool'),
+      f('الصف الدراسي', ['studentInformation.stageName', 'stageName', 'studentStage'], 'ro'),
+      f('الشعبة', ['studentInformation.classRoomName', 'classRoomName', 'classRoom'], 'ro'),
+    ],
+  },
+  {
+    title: 'رابعاً: معلومات السكن',
+    fields: [
+      f('المدينة / القرية', 'address.town', 'text', true),
+      f('الحي', 'address.area', 'text', true),
+      f('المحلة', 'address.quarter'),
+      f('الزقاق', 'address.street'),
+      f('عنوان 1', 'address.address1'),
+      f('عنوان 2', 'address.address2'),
+      f('أقرب نقطة دالة', 'address.closestLocation', 'text', true),
+      f('البريد الإلكتروني', 'address.email'),
     ],
   },
 ];
 
 const pick = (o: unknown, path: string): unknown => path.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o);
 
-/** قيمة الحقل كنص للعرض، أو '' إن كان فارغاً في EMIS */
-export function fieldText(rec: unknown, fs: FieldSpec, opts: Record<string, [string, string][]>): string {
-  let v: unknown;
+/** الحالة الوظيفية الحالية (أحدث حالة كما تقرؤها صفحة EMIS) — تُضاف للسجل باسم _status */
+export function withStatus(rec: unknown): unknown {
+  if (!rec || typeof rec !== 'object') return rec;
+  const r = rec as Record<string, unknown>;
+  if (r._status != null) return r;
+  const list = Array.isArray(r.employmentStatuses) ? (r.employmentStatuses as { statusType?: string; initiateDate?: string }[]) : [];
+  if (!list.length) return r;
+  const t = (x: { initiateDate?: string }) => (x.initiateDate ? new Date(x.initiateDate).getTime() || 0 : 0);
+  const st = [...list].sort((a, b) => t(b) - t(a))[0];
+  return { ...r, _status: st.statusType === 'Active' ? 'مستمر' : st.statusType || 'مستمر' };
+}
+
+/** المسار الذي يُكتب فيه الحقل عند التعديل: أول مسار فيه قيمة في السجل */
+export function editPath(rec: unknown, fs: FieldSpec): string {
   for (const p of fs.get) {
-    // بعض السجلات تضع المعلومات الشخصية داخل userDetails
-    v = pick(rec, p);
-    if (v == null || v === '') v = pick(rec, 'userDetails.' + p);
+    const v = pick(rec, p);
+    if (v != null && v !== '') return p;
+  }
+  for (const p of fs.get) if (pick(rec, p) !== undefined) return p;
+  return fs.get[0];
+}
+
+/** القيمة الخام (كما في EMIS) كنص، مع التعديلات غير المحفوظة */
+export function rawValue(rec: unknown, fs: FieldSpec, edits?: Record<string, string>): string {
+  const p = editPath(rec, fs);
+  if (edits && p in edits) return edits[p];
+  let v: unknown;
+  for (const q of fs.get) {
+    v = pick(rec, q);
+    if (v == null || v === '') v = pick(rec, 'userDetails.' + q);
     if (v != null && v !== '') break;
   }
   if (v == null) return '';
-  if (typeof v === 'object') v = (v as { name?: string; displayName?: string }).displayName || (v as { name?: string }).name || '';
-  let s = String(v).trim();
-  if (!s || s === 'null' || s === '-') return '';
-  if (fs.fmt === 'bool') return v === true || s === 'true' ? 'نعم' : 'لا';
-  if (fs.fmt === 'date' || fs.fmt === 'year') {
+  if (typeof v === 'object') return String((v as { displayName?: string; name?: string }).displayName || (v as { name?: string }).name || '');
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  const s = String(v).trim();
+  if (s === 'null' || s === '-') return '';
+  if (fs.ed === 'date' || fs.ed === 'year') {
     const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-    if (m) return fs.fmt === 'year' ? m[1] : `${m[1]} / ${m[2].padStart(2, '0')} / ${m[3].padStart(2, '0')}`;
-    return s;
-  }
-  if (fs.fmt && typeof fs.fmt === 'object') {
-    const hit = (opts[fs.fmt.opt] || []).find(([k]) => k === s);
-    if (hit) s = hit[1];
+    if (m) return m[1] === '0001' ? '' : fs.ed === 'year' ? m[1] : `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   }
   return s;
 }
 
-/** عدد الحقول المهمة الفارغة */
-export function missingCount(rec: unknown, tabs: TabSpec[], opts: Record<string, [string, string][]>): number {
-  let n = 0;
-  for (const t of tabs) for (const g of t.groups) for (const fs of g.fields) if (fs.important && !fieldText(rec, fs, opts)) n++;
-  return n;
+/** خيارات حقل الاختيار كما في EMIS: [القيمة، النص]. null = حقل كتابة */
+export function fieldOptions(rec: unknown, fs: FieldSpec, opts: Opts, edits?: Record<string, string>): [string, string][] | null {
+  const ed = fs.ed;
+  let list: [string, string][];
+  if (ed === 'bool') return [['true', 'نعم'], ['false', 'لا']];
+  if (ed === 'classification') {
+    const type = rawValue(rec, EMPLOYMENT_TYPE_FIELD, edits);
+    const arr = type.startsWith('ملاك') ? CLASS_PERM : type === 'عقد' ? CLASS_CONTRACT : [];
+    list = arr.map(x => [x, x]);
+  } else if (typeof ed === 'object' && 'opts' in ed) list = ed.opts.map(x => [x, x.trim()]);
+  else if (typeof ed === 'object' && 'list' in ed) {
+    const l = opts[ed.list];
+    if (!l || !l.length) return null; // القائمة لم تُقرأ من EMIS: كتابة
+    list = l;
+  } else return null;
+  // قيمة قديمة غير موجودة في القائمة تبقى ظاهرة (كما يفعل EMIS)
+  const cur = rawValue(rec, fs, edits);
+  if (cur && !list.some(([k]) => k === cur)) list = [[cur, cur], ...list];
+  return list;
+}
+
+/** القيمة كنص للعرض، أو '' إن كانت فارغة */
+export function fieldText(rec: unknown, fs: FieldSpec, opts: Opts, edits?: Record<string, string>): string {
+  const s = rawValue(rec, fs, edits);
+  if (fs.ed === 'bool') return s === 'true' ? 'نعم' : 'لا';
+  if (!s) return '';
+  const l = typeof fs.ed === 'object' && 'list' in fs.ed ? opts[fs.ed.list] : null;
+  const hit = l?.find(([k]) => k === s);
+  return hit ? hit[1] : s.trim();
+}
+
+export const sectionsFor = (kind: 'staff' | 'students') => (kind === 'staff' ? STAFF_SECTIONS : STUDENT_SECTIONS);
+
+/** الحقول المهمة الفارغة */
+export function missingFields(rec: unknown, sections: Section[]): string[] {
+  const out: string[] = [];
+  for (const s of sections) for (const fs of s.fields) if (fs.important && !rawValue(rec, fs)) out.push(fs.label);
+  return out;
+}
+
+/** فحص قيمة قبل الحفظ: نص الخطأ أو '' */
+export function checkValue(fs: FieldSpec, v: string): string {
+  const t = v.trim();
+  if (!t) return fs.important ? 'حقل مهم — لا يُترك فارغاً' : '';
+  if (fs.ed === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(t)) return 'اكتب التاريخ هكذا: 2014-06-01';
+  if (fs.ed === 'year' && !/^\d{4}$/.test(t)) return 'اكتب السنة بأربعة أرقام';
+  if (fs.ed === 'num' && !/^\d+$/.test(t)) return 'أرقام فقط';
+  if (fs.ed === 'phone' && !/^07\d{9}$/.test(t)) return 'رقم هاتف عراقي: 07xxxxxxxxx';
+  return '';
 }
