@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.59.0
+// @version      8.61.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3940,6 +3940,9 @@
     const getPath = (o, path) => path.split('.').reduce((a, k) => (a && typeof a === 'object' ? a[k] : undefined), o);
     const lastStatus = e => [...(e.employmentStatuses || [])].sort((a, b) => (b.initiateDate ? new Date(b.initiateDate).getTime() : 0) - (a.initiateDate ? new Date(a.initiateDate).getTime() : 0))[0] || null;
     const SPEC_LEVELS = ['دبلوم', 'بكالوريوس', 'ماجستير', 'دكتوراه'];
+    // (v8.61) كما في EMIS: الاختصاص يُحفظ لكل تحصيل عدا هذه
+    const NO_SPEC = new Set(['اعدادية', 'اعدادية مهنية', 'اعدادية دورة تاهيلية', 'متوسطة', 'ابتدائية', 'يقرا ويكتب', 'امي']);
+    const hasSpec = e => !NO_SPEC.has(String(e || '').replace(/[أإآ]/g, 'ا').replace(/[یى]/g, 'ي').replace(/[\u064b-\u065f\u0670ـ]/g, '').trim().replace(/\s+/g, ' ').replace(/^خريجة? /, ''));
     function employeePayload(e) {
       const ud = e;
       const T = v => (v != null && String(v).trim() !== '' ? String(v) : '');
@@ -3958,7 +3961,7 @@
         JobDesignation: e.jobDesignation || null, EmploymentGrade: e.employmentGrade || null,
         WeeklyTeachingQuota: isTeacher && q !== null && q !== undefined && String(q).trim() !== '' ? Number(q) : null,
         InitiateDate: dOnly(e.initiateDate) || new Date().toISOString().split('T')[0], EducationLevel: edu, GraduationYear: gy,
-        UniversityName: T(e.universityName) || null, Specialization: SPEC_LEVELS.some(x => edu.includes(x)) ? T(e.specialization) : '',
+        UniversityName: T(e.universityName) || null, Specialization: hasSpec(edu) ? T(e.specialization) : '',
         Name: T(e.name), FatherName: T(e.fatherName), GrandFatherName: T(e.grandFatherName), FathersGrandFatherName: T(e.fathersGrandFatherName),
         SurName: T(e.surName), MotherName: T(e.motherName), MothersFatherName: T(e.mothersFatherName), MothersGrandFatherName: T(e.mothersGrandFatherName),
         ImageUrl: e.imageUrl || '', DateOfBirth: dOnly(e.dateOfBirth) || new Date().toISOString().split('T')[0], Gender: Number(e.gender) || 1,
@@ -4069,15 +4072,16 @@
        الصورة تُضمَّن فقط عندما يكون العدد صغيراً (شعبة أو الموظفون) */
     let archStop = false;
     window.__emisArchiveStop = () => { archStop = true; return true; };
-    window.__emisArchive = (kind, ids, photos) => {
+    // (v8.61) يُستعمل أيضاً للمزامنة الشاملة: key = 'emis_syncrec_v1' (السجلات الكاملة وقوائم الاختيارات)
+    window.__emisArchive = (kind, ids, photos, key) => {
       (async () => {
-        const out = o => gmSet('emis_arch_v1', JSON.stringify({ kind, ...o, t: Date.now() }));
+        const out = o => gmSet(key || 'emis_arch_v1', JSON.stringify({ kind, ...o, t: Date.now() }));
         try {
           archStop = false;
           const staff = kind === 'staff';
           const list = (ids || []).map(Number).filter(x => x > 0);
           out({ running: true, done: 0, total: list.length });
-          const names = ['Gender', 'IdentificationType', 'بلد الولادة', 'بلد الإصدار', 'لغة', 'فصيلة الدم', 'الديانة', 'الحالة الاجتماعية', staff ? 'نوع الوظيفة' : 'حالة الاقتصادية', ...(staff ? ['تحصیل الدراسي'] : [])];
+          const names = ['Gender', 'IdentificationType', 'بلد الولادة', 'بلد الإصدار', 'لغة', 'فصيلة الدم', 'الديانة', 'الحالة الاجتماعية', staff ? 'نوع الوظيفة' : 'حالة الاقتصادية', ...(staff ? ['تحصیل الدراسي', 'الإختصاص'] : [])];
           const opts = {};
           for (const n of names) opts[n] = await optMap(n);
           const recs = {}, images = {}, failed = [];
@@ -4114,7 +4118,7 @@
           if (!data || data.id == null) throw new Error('لم يُرجع EMIS معلومات');
           const opts = {};
           const names = ['Gender', 'IdentificationType', 'بلد الولادة', 'بلد الإصدار', 'لغة', 'فصيلة الدم', 'الديانة', 'الحالة الاجتماعية'];
-          if (kind === 'staff') names.push('نوع الوظيفة', 'تحصیل الدراسي');
+          if (kind === 'staff') names.push('نوع الوظيفة', 'تحصیل الدراسي', 'الإختصاص');
           else names.push('حالة الاقتصادية');
           for (const n of names) opts[n] = await optMap(n);
           const u = imgUrlOf(data);

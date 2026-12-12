@@ -7,7 +7,9 @@ import { Icon, type IconName, T } from './ui';
 export type HomeCounts = { students?: number; teachers?: number; staff?: number; syncedAt?: number };
 export type HomeKey = 'students' | 'teachers' | 'staff' | 'emis' | 'site' | 'tools' | 'settings' | 'archive';
 export type SyncStep = 'wait' | 'run' | 'ok' | 'err';
-export type SyncState = { running: boolean; students: SyncStep; staff: SyncStep; error?: string };
+/** (v8.61) خطوات المزامنة الشاملة — قائمة مفتوحة تُضاف لها خطوات جديدة مستقبلاً */
+export type SyncItem = { key: string; label: string; st: SyncStep; note?: string };
+export type SyncState = { running: boolean; steps: SyncItem[]; error?: string };
 
 const greet = () => (new Date().getHours() < 12 ? 'صباح الخير' : 'مساء الخير');
 const ago = (t?: number) => {
@@ -34,10 +36,13 @@ export function HomeScreen(props: {
   const n = (v?: number) => (v == null ? '—' : String(v));
   const max = Math.max(1, ...props.grades.map(g => g.n));
   const s = props.sync;
-  const step = (label: string, st: SyncStep) => (
-    <View style={styles.step}>
-      {st === 'run' ? <ActivityIndicator size="small" color="#fff" /> : <Icon name={st === 'ok' ? 'check-circle' : st === 'err' ? 'alert-circle' : 'clock-outline'} size={15} color="#fff" />}
-      <T style={{ color: '#fff', fontSize: 12 }}>{label}</T>
+  const step = (it: SyncItem) => (
+    <View key={it.key} style={styles.step}>
+      {it.st === 'run' ? <ActivityIndicator size="small" color="#fff" /> : <Icon name={it.st === 'ok' ? 'check-circle' : it.st === 'err' ? 'alert-circle' : 'clock-outline'} size={15} color="#fff" />}
+      <T style={{ color: '#fff', fontSize: 12 }}>
+        {it.label}
+        {it.note ? ` ${it.note}` : ''}
+      </T>
     </View>
   );
   return (
@@ -64,8 +69,7 @@ export function HomeScreen(props: {
         </View>
         {s.running ? (
           <View style={{ flexDirection: ROW, gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-            {step('الطلاب', s.students)}
-            {step('المعلمون والموظفون', s.staff)}
+            {s.steps.map(step)}
           </View>
         ) : (
           <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8, marginTop: 12 }}>

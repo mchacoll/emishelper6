@@ -1,22 +1,26 @@
-/* (v8.59) استمارتا EMIS (الطالب والتلميذ / الموظفين والمعلمين) بتصميم جديد، PDF و Word، صفحة A4 لكل شخص.
-   القيم من سجل EMIS نفسه (getstudent / getemployee)، وألوان التصميم ولون الكتابة حسب اختيار المستخدم */
+/* (v8.61) استمارتا EMIS (الطالب والتلميذ / الموظفين والمعلمين) بنفس شكل الاستمارة الرسمية:
+   شعار الوزارة وشعار EMIS، أشرطة الأقسام بلون التصميم المختار، والكتابة باللون الأسود دائماً.
+   PDF و Word، صفحة A4 لكل شخص، والقيم من سجل EMIS نفسه (getstudent / getemployee) */
 import { base64, zipStored } from './docx';
-import { fieldText, STAFF_SECTIONS, STUDENT_SECTIONS, withStatus, type FieldSpec, type Opts, type Section } from './emisFields';
+import { fieldText, STAFF_SECTIONS, STUDENT_SECTIONS, withStatus, type FieldSpec, type Opts } from './emisFields';
+import { LOGO_EMIS, LOGO_MOE } from './formLogos';
 
 export type FormKind = 'staff' | 'students';
 export type FormTheme = { key: string; name: string; main: string; soft: string };
 export const FORM_THEMES: FormTheme[] = [
-  { key: 'olive', name: 'زيتي', main: '#24635A', soft: '#EAF2EF' },
+  { key: 'sky', name: 'سماوي', main: '#33AAE2', soft: '#E6F4FB' },
   { key: 'navy', name: 'كحلي', main: '#1F4E79', soft: '#E8EFF6' },
-  { key: 'maroon', name: 'عنابي', main: '#7A2E2E', soft: '#F5E9E7' },
-  { key: 'gray', name: 'رمادي', main: '#3D4549', soft: '#EEF0F1' },
+  { key: 'olive', name: 'زيتي', main: '#24635A', soft: '#EAF2EF' },
+  { key: 'teal', name: 'فيروزي', main: '#00897B', soft: '#E3F3F1' },
   { key: 'blue', name: 'أزرق', main: '#1565C0', soft: '#E7F0FB' },
-  { key: 'teal', name: 'فيروزي', main: '#00796B', soft: '#E3F3F1' },
   { key: 'purple', name: 'بنفسجي', main: '#5B3E96', soft: '#EFEAF7' },
+  { key: 'maroon', name: 'عنابي', main: '#7A2E2E', soft: '#F5E9E7' },
   { key: 'brown', name: 'بني', main: '#795548', soft: '#F3EDEA' },
+  { key: 'gray', name: 'رمادي', main: '#3D4549', soft: '#EEF0F1' },
 ];
 /** لون الكتابة في الاستمارة أسود دائماً، ولون التصميم حسب الاختيار */
 const INK = '#111111';
+const GREEN = '#6AAF46';
 export type FormStyle = { theme: string; ink?: string };
 export type FormPerson = { id: number; rec: unknown; image?: string; stage?: string; room?: string };
 type Cell = { label: string; value: string; req: boolean };
@@ -24,6 +28,38 @@ type Block = { title: string; cells: Cell[] };
 
 const REQ_STUDENT = new Set(['الاسم', 'اسم الأب', 'اسم والد الأب', 'اسم جد الأب', 'تاريخ الولادة', 'الجنس']);
 const REQ_STAFF = new Set(['الاسم']);
+
+/* ترتيب الحقول كما في الاستمارة الورقية (3 حقول في كل سطر) */
+const NAMES = ['الاسم', 'اسم الأب', 'اسم والد الأب', 'اسم جد الأب', 'اللقب', 'اسم الأم', 'اسم والد الأم', 'اسم جد الأم', 'تاريخ الولادة'];
+const LAYOUT: Record<FormKind, { title: string; labels: string[] }[]> = {
+  staff: [
+    { title: 'أولاً: معلومات الاسم والنسب', labels: NAMES },
+    {
+      title: 'ثانياً: وثيقة التعريف والبيانات الشخصية',
+      labels: ['نوع الهوية', 'بلد الإصدار', 'رقم الموحدة / الجنسية', 'السجل', 'الصحيفة', 'الرقم العائلي', 'الرقم الوظيفي', 'الجنس', 'الجنسية', 'دولة التولد', 'مسقط الرأس', 'اللغة الأم', 'الحالة الاجتماعية', 'فئة الدم', 'الديانة'],
+    },
+    {
+      title: 'ثالثاً: المعلومات الوظيفية والتحصيل الدراسي',
+      labels: ['نوع التوظيف', 'نوع الموظف', 'الحالة الوظيفية', 'المسمى الوظيفي', 'الدرجة الوظيفية', 'التصنيف', 'العنوان الوظيفي', 'المنصب الحالي', 'اسم المدرسة', 'تاريخ أول تعيين', 'التحصيل الدراسي', 'اسم الكلية / المعهد', 'سنة التخرج', 'الاختصاص', 'ذوي الاحتياجات الخاصة'],
+    },
+    {
+      title: 'رابعاً: ذوي الاحتياجات الخاصة والطوارئ والسكن والاتصال',
+      labels: ['التفاصيل', 'جهة الاتصال للطوارئ', 'صلة جهة الطوارئ', 'رقم هاتف الطوارئ', 'المدينة / القرية', 'الحي', 'المحلة', 'الزقاق', 'عنوان حالي', 'أقرب نقطة دالة', 'رقم الهاتف', 'البريد الإلكتروني'],
+    },
+  ],
+  students: [
+    { title: 'أولاً: معلومات الاسم والنسب', labels: NAMES },
+    {
+      title: 'ثانياً: وثيقة التعريف والبيانات الشخصية',
+      labels: ['نوع الهوية', 'رقم الموحدة / الجنسية', 'بلد الإصدار', 'السجل', 'الصحيفة', 'الرقم الإحصائي', 'الجنس', 'الجنسية', 'دولة التولد', 'مسقط الرأس', 'اللغة الأم', 'فئة الدم', 'الديانة', 'رقم الهاتف'],
+    },
+    {
+      title: 'ثالثاً: الحالة الاجتماعية والتعليمية والدراسية / الاحتياجات الخاصة (إن وجدت)',
+      labels: ['لغة الدرس', 'الاحتياجات الخاصة', 'المستوى المعيشي', 'مشمول بمنحة الرعاية الاجتماعية', 'الصف الدراسي', 'الشعبة'],
+    },
+    { title: 'رابعاً: معلومات السكن والعمل', labels: ['المدينة / القرية', 'الحي', 'المحلة', 'الزقاق', 'عنوان 1', 'عنوان 2', 'أقرب نقطة دالة', 'البريد الإلكتروني'] },
+  ],
+};
 
 export function academicYear(d = new Date()): [number, number] {
   const y = d.getFullYear();
@@ -34,98 +70,95 @@ function blocks(kind: FormKind, p: FormPerson, opts: Opts, school: string): Bloc
   const staff = kind === 'staff';
   const rec = staff ? withStatus(p.rec) : p.rec;
   const req = staff ? REQ_STAFF : REQ_STUDENT;
-  const val = (fs: FieldSpec) => {
-    if (!staff && fs.label === 'الصف الدراسي' && p.stage) return p.stage;
-    if (!staff && fs.label === 'الشعبة' && p.room) return p.room;
-    const v = fieldText(rec, fs, opts);
-    return fs.ed === 'bool' ? v : v;
+  const specs = new Map<string, FieldSpec>();
+  (staff ? STAFF_SECTIONS : STUDENT_SECTIONS).forEach(s => s.fields.forEach(fs => specs.set(fs.label, fs)));
+  const val = (label: string) => {
+    if (label === 'اسم المدرسة') return school;
+    if (!staff && label === 'الصف الدراسي' && p.stage) return p.stage;
+    if (!staff && label === 'الشعبة' && p.room) return p.room;
+    const fs = specs.get(label);
+    return fs ? fieldText(rec, fs, opts) : '';
   };
-  const titles = staff
-    ? ['أولاً: معلومات الاسم والنسب', 'ثانياً: وثيقة التعريف والبيانات الشخصية', 'ثالثاً: المعلومات الوظيفية والتحصيل الدراسي', 'رابعاً: ذوو الاحتياجات الخاصة والطوارئ والسكن والاتصال']
-    : ['أولاً: معلومات الاسم والنسب', 'ثانياً: وثيقة التعريف والبيانات الشخصية', 'ثالثاً: الحالة الاجتماعية والتعليمية والدراسية / الاحتياجات الخاصة (إن وجدت)', 'رابعاً: معلومات السكن'];
-  const secs: Section[] = staff ? STAFF_SECTIONS : STUDENT_SECTIONS;
-  return secs.map((s, i) => {
-    let cells: Cell[] = s.fields.filter(fs => !(staff && fs.label === 'النصاب الأسبوعي')).map(fs => ({ label: fs.label, value: val(fs), req: req.has(fs.label) }));
-    if (staff && i === 2) {
-      const at = cells.findIndex(c => c.label === 'المنصب الحالي');
-      cells.splice(at + 1, 0, { label: 'اسم المدرسة', value: school, req: false });
-    }
-    return { title: titles[i] || s.title, cells };
-  });
+  return LAYOUT[kind].map(b => ({ title: b.title, cells: b.labels.map(l => ({ label: l, value: val(l), req: req.has(l) })) }));
 }
 
 const esc = (t: string) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const themeOf = (k: string) => FORM_THEMES.find(t => t.key === k) || FORM_THEMES[0];
 const titleOf = (kind: FormKind) => (kind === 'staff' ? 'استمارة معلومات الموظفين والمعلمين لنظام EMIS' : 'استمارة معلومات الطالب والتلميذ لنظام EMIS');
+const arDigits = (n: number) => String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[+d]);
 
 /* ===================== PDF (HTML) ===================== */
 export function formsHtml(kind: FormKind, people: FormPerson[], opts: Opts, school: string, st: FormStyle, fontR: string, fontB: string): string {
   const th = themeOf(st.theme);
   const [y1, y2] = academicYear();
+  const stu = kind === 'students';
   const page = (p: FormPerson, n: number) => {
     const bl = blocks(kind, p, opts, school);
     const rows = bl
       .map(
-        (b, bi) => `
-      <div class="sec"><span class="num">${bi + 1}</span><span>${esc(b.title.replace(/^[^:]+:\s*/, ''))}</span></div>
+        b => `
+      <div class="sec">${esc(b.title)}</div>
       <div class="grid">${b.cells
-        .map(c => `<div class="cell"><div class="lb">${esc(c.label)}${c.req ? ' <b class="star">*</b>' : ''}</div><div class="v">${esc(c.value) || '&nbsp;'}</div></div>`)
+        .map(c => `<div class="cell"><span class="lb">${esc(c.label)}${c.req ? ' *' : ''}</span> <span class="v">${esc(c.value)}</span></div>`)
         .join('')}</div>`,
       )
       .join('');
-    const foot =
-      kind === 'students'
-        ? `<div class="pledge">أتعهد بصحة المعلومات المدونة أعلاه وأتحمل كافة التبعات القانونية.<span class="sig">اسم ولي الأمر والتوقيع: ............................................</span></div>`
-        : `<div class="signs"><div>توقيع الموظف<br/><span>............................</span></div><div>مدير المدرسة<br/><span>............................</span></div></div>`;
-    return `<section class="page">
+    const photo = stu || p.image ? `<div class="photo">${p.image ? `<img src="${p.image}"/>` : '<span>الصورة الشخصية</span>'}</div>` : '<div class="photo none"></div>';
+    return `<section class="page"><div class="in">
       <header>
+        <div class="logos"><img src="data:image/png;base64,${LOGO_MOE}"/><img src="data:image/png;base64,${LOGO_EMIS}"/></div>
         <div class="titles">
-          <div class="min">جمهورية العراق — وزارة التربية</div>
+          <div class="min">جمهورية العراق – وزارة التربية</div>
           <div class="ttl">${esc(titleOf(kind))}</div>
-          <div class="yr">العام الدراسي ${y1} – ${y2}</div>
-          <div class="sch">إدارة المدرسة: <b>${esc(school)}</b></div>
+          ${stu ? `<div class="yr">العام الدراسي (${arDigits(y1)} - ${arDigits(y2)})</div>` : ''}
+          <div class="line"></div>
         </div>
-        <div class="photo">${p.image ? `<img src="${p.image}"/>` : '<span>الصورة<br/>الشخصية</span>'}</div>
+        ${photo}
       </header>
+      <div class="sch">إدارة المدرسة: ${esc(school)}</div>
       ${rows}
       <div class="end">
-        <div class="note">ملاحظة: الحقول المؤشرة بنجمة (<b class="star">*</b>) إجبارية لإدخال البيانات في نظام EMIS.</div>
-        ${foot}
+        <div class="noteRow"><div class="note">ملاحظة: الحقول المصحوبة بنجمة (*) إجبارية لإدخال البيانات في نظام (EMIS)</div><div class="done"><span class="box"></span>تم تسجيله</div></div>
+        ${stu ? '<div class="pledge">أتعهد بصحة المعلومات المدونة أعلاه وأتحمل كافة التبعات القانونية.&nbsp;&nbsp; اسم ولي الأمر والتوقيع: ______________</div>' : ''}
         <div class="seq">تسلسل الاستمارة: ${n}</div>
       </div>
-    </section>`;
+    </div></section>`;
   };
   return `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"/><style>
 @font-face { font-family: 'Tajawal'; src: url(data:font/ttf;base64,${fontR}) format('truetype'); font-weight: 400; }
 @font-face { font-family: 'Tajawal'; src: url(data:font/ttf;base64,${fontB}) format('truetype'); font-weight: 700; }
-@page { size: A4 portrait; margin: 9mm; }
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; font-family: 'Tajawal', sans-serif; color: #222; }
-.page { height: 276mm; overflow: hidden; padding: 5mm 7mm; border: 1.2px solid ${th.main}; border-radius: 3mm; position: relative; page-break-after: always; display: flex; flex-direction: column; }
+@page { size: A4 portrait; margin: 7mm; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { margin: 0; padding: 0; font-family: 'Tajawal', sans-serif; color: ${INK}; }
+.page { height: 282mm; border: 1.6px solid #111; padding: 2mm; page-break-after: always; }
 .page:last-child { page-break-after: auto; }
-header { display: flex; align-items: stretch; gap: 6mm; border-bottom: 2px solid ${th.main}; padding-bottom: 3mm; margin-bottom: 3mm; }
-.titles { flex: 1; }
-.min { font-size: 10.5pt; color: #555; }
-.ttl { font-size: 15pt; font-weight: 700; color: ${th.main}; margin: 1mm 0; }
-.yr { font-size: 10pt; color: #555; }
-.sch { font-size: 11pt; margin-top: 2mm; }
-.sch b { color: ${INK}; }
-.photo { width: 30mm; height: 38mm; border: 1px solid #999; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 9pt; color: #888; overflow: hidden; background: #fafafa; }
+.in { height: 100%; border: 0.8px solid #bbb; padding: 3mm 3mm 2mm; display: flex; flex-direction: column; }
+header { display: flex; align-items: flex-start; gap: 4mm; }
+.logos { display: flex; gap: 2mm; align-items: center; width: 40mm; }
+.logos img:first-child { width: 22mm; height: 22mm; object-fit: contain; }
+.logos img:last-child { width: 15mm; height: 21mm; object-fit: contain; }
+.titles { flex: 1; text-align: center; padding-top: 1mm; }
+.min { font-size: 13pt; color: ${th.main}; }
+.ttl { font-size: 15.5pt; color: ${th.main}; margin: 1.5mm 0; }
+.yr { font-size: 11pt; }
+.line { width: 75mm; height: 0; border-top: 2px solid ${GREEN}; margin: 3mm auto 0; }
+.photo { width: 28mm; height: 36mm; border: 1px solid #111; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 9pt; overflow: hidden; }
+.photo.none { border: 0; }
 .photo img { width: 100%; height: 100%; object-fit: cover; }
-.sec { display: flex; align-items: center; gap: 2.5mm; background: ${th.soft}; color: ${th.main}; font-weight: 700; font-size: 11pt; padding: 1.6mm 3mm; border-right: 4px solid ${th.main}; margin-top: 2mm; }
-.num { display: inline-flex; width: 5.5mm; height: 5.5mm; border-radius: 50%; background: ${th.main}; color: #fff; font-size: 8.5pt; align-items: center; justify-content: center; }
-.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 5mm; padding: 0 1mm; }
-.cell { border-bottom: 1px dotted #aaa; padding: 1.1mm 0 0.6mm; min-height: 8.6mm; }
-.lb { font-size: 8pt; color: #777; }
-.v { font-size: 10.5pt; font-weight: 700; color: ${INK}; min-height: 4.5mm; }
-.star { color: #B53A2E; }
+.sch { font-size: 11pt; margin: 2mm 0 1mm; }
+.sec { background: ${th.main}; color: #fff; text-align: center; font-size: 12pt; padding: 2.4mm 3mm; margin-top: 2.5mm; }
+.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 2mm; padding: 0 1mm; }
+.cell { border-bottom: 1px solid #bbb; padding: 2.4mm 1mm 0.8mm; min-height: 9mm; white-space: nowrap; overflow: hidden; }
+.lb { font-size: 8.5pt; color: #333; }
+.v { font-size: 10.5pt; font-weight: 700; color: ${INK}; }
 .end { margin-top: auto; font-size: 9pt; }
-.note { color: #666; margin-bottom: 2mm; }
-.pledge { border: 1px solid ${th.main}; border-radius: 2mm; padding: 2.5mm 3mm; font-size: 10pt; display: flex; justify-content: space-between; gap: 4mm; }
-.signs { display: flex; justify-content: space-between; padding: 0 8mm; font-size: 10pt; text-align: center; }
-.signs span { color: #999; }
-.seq { color: #999; font-size: 8pt; margin-top: 2mm; text-align: left; }
-${kind === 'staff' ? '.cell { min-height: 7.7mm; padding-top: 0.8mm; } .photo { width: 27mm; height: 34mm; } header { padding-bottom: 2mm; margin-bottom: 1mm; } .sec { padding: 1.2mm 3mm; }' : ''}
+.noteRow { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2mm; }
+.note { color: #C0392B; }
+.done { display: flex; align-items: center; gap: 1.5mm; font-size: 10pt; }
+.box { display: inline-block; width: 3.2mm; height: 3.2mm; border: 1px solid #111; }
+.pledge { border: 1.2px solid ${GREEN}; padding: 3mm; font-size: 10pt; }
+.seq { color: #999; font-size: 8pt; margin-top: 1.5mm; text-align: left; }
+${kind === 'staff' ? '.ttl { font-size: 13.5pt; white-space: nowrap; } .cell { min-height: 8.4mm; padding-top: 2mm; } .sec { padding: 2mm 3mm; margin-top: 2mm; }' : ''}
 </style></head><body>${people.map((p, i) => page(p, i + 1)).join('')}</body></html>`;
 }
 
@@ -164,61 +197,83 @@ const drawing = (rid: string, n: number, cx: number, cy: number) =>
 export function formsDocxBase64(kind: FormKind, people: FormPerson[], opts: Opts, school: string, st: FormStyle): string {
   const th = themeOf(st.theme);
   const [y1, y2] = academicYear();
-  const rels: string[] = [];
-  const media: { name: string; data: Uint8Array }[] = [];
-  const exts = new Set<string>();
+  const stu = kind === 'students';
+  const rels: string[] = [
+    '<Relationship Id="rLogo1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/moe.png"/>',
+    '<Relationship Id="rLogo2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/emis.png"/>',
+  ];
+  const media: { name: string; data: Uint8Array }[] = [
+    { name: 'word/media/moe.png', data: b64decode(LOGO_MOE) },
+    { name: 'word/media/emis.png', data: b64decode(LOGO_EMIS) },
+  ];
+  const exts = new Set<string>(['png']);
   const CW = 3500; // عرض العمود (3 أعمدة)
+  const none = '<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/>';
+  const box = (c: string, sz = 6) => `<w:top w:val="single" w:sz="${sz}" w:color="${c}"/><w:left w:val="single" w:sz="${sz}" w:color="${c}"/><w:bottom w:val="single" w:sz="${sz}" w:color="${c}"/><w:right w:val="single" w:sz="${sz}" w:color="${c}"/>`;
+  const tbl = (grid: number[], rows: string, borders = `${none}<w:insideH w:val="nil"/><w:insideV w:val="nil"/>`) =>
+    `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${grid.reduce((x, y) => x + y, 0)}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar><w:tblBorders>${borders}</w:tblBorders></w:tblPr><w:tblGrid>${grid
+      .map(g => `<w:gridCol w:w="${g}"/>`)
+      .join('')}</w:tblGrid>${rows}</w:tbl>`;
+  let pic = 100;
   const body = people
     .map((p, pi) => {
       const bl = blocks(kind, p, opts, school);
-      // الرأس: العناوين يميناً والصورة يساراً
-      let photo = para(run('الصورة الشخصية', { sz: 16, color: '888888' }), { jc: 'center', before: 700 });
+      let photo = stu ? para(run('الصورة الشخصية', { sz: 18 }), { jc: 'center' }) : para('');
       const im = p.image ? imagePart(p.image, pi + 1) : null;
       if (im) {
         rels.push(im.rel);
         media.push(im.file);
         exts.add(im.ext);
-        photo = para(drawing(`rImg${pi + 1}`, pi + 1, 1080000, 1368000), { jc: 'center' });
+        photo = para(drawing(`rImg${pi + 1}`, pi + 1, 1008000, 1296000), { jc: 'center' });
       }
-      const head = `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="10500" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:right w:val="nil"/><w:bottom w:val="single" w:sz="12" w:color="${hex(th.main)}"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="8700"/><w:gridCol w:w="1800"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="2200" w:hRule="exact"/></w:trPr>
-        <w:tc><w:tcPr><w:tcW w:w="8700" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>
-          ${para(run('جمهورية العراق — وزارة التربية', { sz: 20, color: '555555' }))}
-          ${para(run(titleOf(kind), { b: true, sz: 30, color: th.main }), { before: 60, after: 60 })}
-          ${para(run(`العام الدراسي ${y1} – ${y2}`, { sz: 19, color: '555555' }))}
-          ${para(run('إدارة المدرسة: ', { sz: 22 }) + run(school, { b: true, sz: 22, color: INK }), { before: 120 })}
+      const logos = para(drawing('rLogo1', ++pic, 760000, 745000) + run(' ') + drawing('rLogo2', ++pic, 530000, 720000), { jc: 'right' });
+      // الجدول من اليمين لليسار: الشعارات يميناً، العناوين في الوسط، الصورة يساراً
+      const head = tbl(
+        [2300, 6200, 2000],
+        `<w:tr><w:trPr><w:trHeight w:val="${stu ? 2050 : 1800}" w:hRule="exact"/></w:trPr>
+        <w:tc><w:tcPr><w:tcW w:w="2300" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${logos}</w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="6200" w:type="dxa"/></w:tcPr>
+          ${para(run('جمهورية العراق – وزارة التربية', { sz: 26, color: th.main }), { jc: 'center', before: 60 })}
+          ${para(run(titleOf(kind), { sz: 31, color: th.main }), { jc: 'center', before: 80, after: 60 })}
+          ${stu ? para(run(`العام الدراسي (${arDigits(y1)} - ${arDigits(y2)})`, { sz: 22 }), { jc: 'center' }) : ''}
+          <w:p><w:pPr><w:bidi/><w:pBdr><w:bottom w:val="single" w:sz="18" w:space="1" w:color="${hex(GREEN)}"/></w:pBdr><w:spacing w:before="0" w:after="0"/><w:ind w:left="1400" w:right="1400"/></w:pPr></w:p>
         </w:tc>
-        <w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/><w:tcBorders><w:top w:val="single" w:sz="6" w:color="999999"/><w:left w:val="single" w:sz="6" w:color="999999"/><w:bottom w:val="single" w:sz="6" w:color="999999"/><w:right w:val="single" w:sz="6" w:color="999999"/></w:tcBorders><w:vAlign w:val="center"/></w:tcPr>${photo}</w:tc>
-      </w:tr></w:tbl>`;
+        <w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:tcBorders>${stu || im ? box('111111') : none}</w:tcBorders><w:vAlign w:val="center"/></w:tcPr>${photo}</w:tc>
+      </w:tr>`,
+      );
+      const sch = para(run(`إدارة المدرسة: ${school}`, { sz: 22 }), { before: 140, after: 40 });
       const secs = bl
         .map(b => {
-          const title = `<w:tr><w:tc><w:tcPr><w:tcW w:w="${CW * 3}" w:type="dxa"/><w:gridSpan w:val="3"/><w:shd w:val="clear" w:color="auto" w:fill="${hex(th.soft)}"/><w:tcBorders>${nb}<w:bottom w:val="nil"/><w:right w:val="single" w:sz="24" w:color="${hex(th.main)}"/></w:tcBorders></w:tcPr>${para(run(b.title, { b: true, sz: 21, color: th.main }), { before: 40, after: 40 })}</w:tc></w:tr>`;
+          const title = `<w:tr><w:trPr><w:trHeight w:val="560"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${CW * 3}" w:type="dxa"/><w:gridSpan w:val="3"/><w:shd w:val="clear" w:color="auto" w:fill="${hex(th.main)}"/><w:vAlign w:val="center"/></w:tcPr>${para(run(b.title, { sz: 23, color: '#FFFFFF' }), { jc: 'center' })}</w:tc></w:tr>`;
           const rows: string[] = [];
           for (let i = 0; i < b.cells.length; i += 3) {
             const cs = [0, 1, 2].map(j => b.cells[i + j]);
             rows.push(
-              `<w:tr><w:trPr><w:trHeight w:val="500"/></w:trPr>${cs
+              `<w:tr><w:trPr><w:trHeight w:val="${stu ? 500 : 470}"/></w:trPr>${cs
                 .map(
                   c =>
-                    `<w:tc><w:tcPr><w:tcW w:w="${CW}" w:type="dxa"/><w:tcBorders>${nb}<w:bottom w:val="dotted" w:sz="6" w:color="AAAAAA"/></w:tcBorders></w:tcPr>${
-                      c ? para(run(c.label, { sz: 15, color: '777777' }) + (c.req ? run(' *', { sz: 15, color: 'B53A2E' }) : '')) + para(run(c.value || ' ', { b: true, sz: 20, color: INK }), { after: 30 }) : para('')
+                    `<w:tc><w:tcPr><w:tcW w:w="${CW}" w:type="dxa"/><w:tcBorders><w:bottom w:val="single" w:sz="6" w:color="BBBBBB"/></w:tcBorders><w:vAlign w:val="bottom"/></w:tcPr>${
+                      c ? para(run(c.label + (c.req ? ' *' : '') + '  ', { sz: 16, color: '333333' }) + run(c.value || '', { b: true, sz: 20, color: INK }), { after: 20 }) : para('')
                     }</w:tc>`,
                 )
                 .join('')}</w:tr>`,
             );
           }
-          return `${para('', { after: 80 })}<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${CW * 3}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="90" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="${CW}"/><w:gridCol w:w="${CW}"/><w:gridCol w:w="${CW}"/></w:tblGrid>${title}${rows.join('')}</w:tbl>`;
+          return `${para('', { after: 60 })}${tbl([CW, CW, CW], title + rows.join(''))}`;
         })
         .join('');
-      const foot =
-        para(run('ملاحظة: الحقول المؤشرة بنجمة (*) إجبارية لإدخال البيانات في نظام EMIS.', { sz: 16, color: '666666' }), { before: 200, after: 80 }) +
-        (kind === 'students'
-          ? para(run('أتعهد بصحة المعلومات المدونة أعلاه وأتحمل كافة التبعات القانونية.     اسم ولي الأمر والتوقيع: ..................................', { sz: 19 }), { after: 60 })
-          : para(run('توقيع الموظف: ............................                    مدير المدرسة: ............................', { sz: 19 }), { after: 60, jc: 'center' })) +
-        para(run(`تسلسل الاستمارة: ${pi + 1}`, { sz: 14, color: '999999' }), { jc: 'left' });
-      return (pi ? para('', { pageBreak: true }) : '') + head + secs + foot;
+      const noteRow = tbl(
+        [7400, 3100],
+        `<w:tr><w:tc><w:tcPr><w:tcW w:w="7400" w:type="dxa"/></w:tcPr>${para(run('ملاحظة: الحقول المصحوبة بنجمة (*) إجبارية لإدخال البيانات في نظام (EMIS)', { sz: 17, color: 'C0392B' }))}</w:tc><w:tc><w:tcPr><w:tcW w:w="3100" w:type="dxa"/></w:tcPr>${para(run('☐ تم تسجيله', { sz: 20 }), { jc: 'left' })}</w:tc></w:tr>`,
+      );
+      const pledge = stu
+        ? tbl([10500], `<w:tr><w:trPr><w:trHeight w:val="600"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="10500" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${para(run('أتعهد بصحة المعلومات المدونة أعلاه وأتحمل كافة التبعات القانونية.    اسم ولي الأمر والتوقيع: ______________', { sz: 20 }))}</w:tc></w:tr>`, `${box(hex(GREEN), 12)}<w:insideH w:val="nil"/><w:insideV w:val="nil"/>`)
+        : '';
+      const foot = para('', { before: 300 }) + noteRow + para('', { after: 60 }) + pledge + para(run(`تسلسل الاستمارة: ${pi + 1}`, { sz: 14, color: '999999' }), { jc: 'left', before: 60 });
+      return (pi ? para('', { pageBreak: true }) : '') + head + sch + secs + foot;
     })
     .join('');
-  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="567" w:right="680" w:bottom="567" w:left="680" w:header="0" w:footer="0" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`;
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="567" w:right="680" w:bottom="567" w:left="680" w:header="0" w:footer="0" w:gutter="0"/><w:pgBorders w:offsetFrom="page"><w:top w:val="single" w:sz="12" w:space="18" w:color="111111"/><w:left w:val="single" w:sz="12" w:space="18" w:color="111111"/><w:bottom w:val="single" w:sz="12" w:space="18" w:color="111111"/><w:right w:val="single" w:sz="12" w:space="18" w:color="111111"/></w:pgBorders><w:bidi/></w:sectPr></w:body></w:document>`;
   const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${
     exts.has('png') ? '<Default Extension="png" ContentType="image/png"/>' : ''
   }${exts.has('jpeg') ? '<Default Extension="jpeg" ContentType="image/jpeg"/>' : ''}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`;

@@ -21,10 +21,10 @@ import { gradeSheetDocxBase64, SHEET_TITLE, type SheetKind, sheetGrades } from '
 import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
-import { HomeScreen, type HomeCounts, type HomeKey, type SyncState } from './src/HomeScreen';
+import { HomeScreen, type HomeCounts, type HomeKey, type SyncState, type SyncStep } from './src/HomeScreen';
 import { archSelection, ArchiveScreen, type ArchiveState, type ArchPerson, PHOTO_LIMIT } from './src/ArchiveScreen';
 import { formsDocxBase64, formsHtml, type FormPerson } from './src/emisForms';
-import { missingFields, rawValue, STAFF_SECTIONS, withStatus } from './src/emisFields';
+import { missingFields, rawValue, STAFF_SECTIONS, withStatus, type Opts } from './src/emisFields';
 import { SheetPicker, type ToolKey, ToolsScreen } from './src/ToolsScreen';
 import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows, studentName } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
@@ -80,7 +80,7 @@ const K_SEND = 'emis_send_req_v1';
 const K_UPD = 'emis_upd_req_v1';
 const K_BACKUP = 'emis_backup_before_edit_v1';
 const K_AUDIT = 'emis_audit_v1';
-const K_FORM_STYLE = 'app_form_style_v1'; // (v8.59) ألوان استمارات الأرشفة
+const K_FORM_STYLE = 'app_form_style_v2'; // (v8.59) ألوان استمارات الأرشفة
 const K_HOME_APP = 'app_home_counts_v1'; // (v8.58) أرقام الصفحة الرئيسية (أعداد فقط)
 const K_CACHE_APP = 'emis_cache_app_v1'; // (v8.34) نسخة بيانات EMIS لكل مدرسة في الهاتف
 const CACHE_MAX_AGE = 6 * 3600 * 1000;
@@ -133,7 +133,7 @@ function Main() {
   showToolsRef.current = showTools;
   const [people, setPeople] = useState<PeopleState>({ visible: false, kind: 'staff', loading: false, rows: [] });
   const peopleOn = people.visible;
-  const [arch, setArch] = useState<ArchiveState>({ visible: false, kind: 'students', scope: 'room', stage: '', room: '', style: { theme: 'olive', ink: '#111111' }, students: [], staff: [] });
+  const [arch, setArch] = useState<ArchiveState>({ visible: false, kind: 'students', scope: 'room', stage: '', room: '', style: { theme: 'sky' }, students: [], staff: [] });
   const archRef = useRef(arch);
   archRef.current = arch;
   const peopleBack = useRef<(() => boolean) | null>(null);
@@ -143,9 +143,23 @@ function Main() {
   const [showHome, setShowHome] = useState(true);
   const [homeCounts, setHomeCounts] = useState<HomeCounts>({});
   // (v8.60) مزامنة الطلاب والموظفين من EMIS من الصفحة الرئيسية
-  const [sync, setSyncState] = useState<SyncState>({ running: false, students: 'wait', staff: 'wait' });
+  const [sync, setSyncState] = useState<SyncState>({ running: false, steps: [] });
   const syncRef = useRef(sync);
   const setSync = (f: (s: SyncState) => SyncState) => setSyncState(s => (syncRef.current = f(s)));
+  // (v8.61) ما تسحبه المزامنة الشاملة: ملفات الطلاب والموظفين الكاملة وقوائم EMIS — ملف داخل التطبيق فقط (لا يُرسل لأي مكان)
+  const emisCache = useRef<{ t: number; students: Record<number, unknown>; staff: Record<number, unknown>; optsStudents: Opts; optsStaff: Opts }>({ t: 0, students: {}, staff: {}, optsStudents: {}, optsStaff: {} });
+  const CACHE_FILE = (FileSystem.documentDirectory || '') + 'emis_full_v1.json';
+  const saveEmisCache = () => {
+    FileSystem.writeAsStringAsync(CACHE_FILE, JSON.stringify(emisCache.current)).catch(() => {});
+  };
+  useEffect(() => {
+    FileSystem.readAsStringAsync(CACHE_FILE)
+      .then(t => {
+        const d = JSON.parse(t);
+        if (d && typeof d === 'object') emisCache.current = { ...emisCache.current, ...d };
+      })
+      .catch(() => {});
+  }, []);
   const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' = showSettings ? 'settings' : arch.visible ? 'archive' : peopleOn ? 'people' : showTools ? 'tools' : showHome ? 'home' : 'web';
   const pageRef = useRef(page);
   pageRef.current = page;
@@ -870,6 +884,7 @@ function Main() {
             if (m.k === 'emis_one_v1') return void (str && onOne(str));
             if (m.k === 'emis_save_v1') return void (str && onSaveResult(str));
             if (m.k === 'emis_arch_v1') return void (str && onArch(str));
+            if (m.k === 'emis_syncrec_v1') return void (str && onSyncRec(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
           }
@@ -1302,7 +1317,7 @@ function Main() {
       return;
     }
     if (r.error) {
-      if (syncRef.current.running) setSync(x => ({ ...x, running: false, staff: 'err', error: r.error }));
+      if (syncRef.current.running) syncFail('staff', r.error || 'تعذّرت القراءة');
       return setPeople(p => ({ ...p, loading: false, details: false, error: r.error || 'تعذّرت القراءة' }));
     }
     if (!r.rows) return;
@@ -1311,39 +1326,102 @@ function Main() {
     if (!r.running) {
       saveHome({ teachers: rows.filter(x => x.teacher).length, staff: rows.filter(x => !x.teacher).length });
       if (syncRef.current.running) {
-        setSync(x => ({ ...x, running: false, staff: 'ok' }));
-        if (syncRef.current.students === 'ok') saveHome({ syncedAt: Date.now() });
+        r.rows.forEach(e => e.rec && (emisCache.current.staff[e.id] = e.rec));
+        syncStep('staff', 'ok', String(rows.length));
+        syncLists();
       }
     }
   };
-  // (v8.60) مزامنة كاملة: الطلاب ثم الموظفون والمعلمون (قراءة فقط من EMIS)
+  /* (v8.61) المزامنة الشاملة من EMIS (قراءة فقط) — خطوات متتالية، وكل ما يُسحب يُحفظ في ذاكرة الهاتف فقط:
+     1) قائمة الطلاب (الصفوف والشعب)  2) ملف كل طالب كاملاً  3) المعلمون والموظفون وملفاتهم  4) قوائم اختيارات EMIS
+     لإضافة شيء جديد مستقبلاً: خطوة جديدة في SYNC_STEPS ثم استدعاؤها بعد السابقة */
+  const SYNC_STEPS: { key: string; label: string }[] = [
+    { key: 'students', label: 'الطلاب' },
+    { key: 'records', label: 'ملفات الطلاب' },
+    { key: 'staff', label: 'المعلمون والموظفون' },
+    { key: 'lists', label: 'قوائم EMIS' },
+  ];
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncArm = () => {
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(() => {
+      if (!syncRef.current.running) return;
+      const cur = syncRef.current.steps.find(x => x.st === 'run');
+      syncFail(cur?.key || 'students', 'EMIS لا يرد — سجّل الدخول ثم أعد المزامنة');
+    }, 120000);
+  };
+  const syncStep = (key: string, st: SyncStep, note?: string) => {
+    syncArm();
+    setSync(x => ({ ...x, steps: x.steps.map(it => (it.key === key ? { ...it, st, note } : it)) }));
+  };
+  const syncFail = (key: string, error: string) => {
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    setSync(x => ({ running: false, error, steps: x.steps.map(it => (it.key === key ? { ...it, st: 'err' } : it)) }));
+    saveEmisCache();
+  };
+  const syncDone = () => {
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    setSync(x => ({ ...x, running: false, error: undefined }));
+    saveHome({ syncedAt: Date.now() });
+    saveEmisCache();
+    toast('تمت المزامنة الشاملة من EMIS');
+  };
   const syncAll = () => {
     if (syncRef.current.running) return;
-    setSync(() => ({ running: true, students: 'run', staff: 'wait' }));
-    const staffStep = () => {
-      setSync(x => ({ ...x, staff: 'run' }));
-      setPeople(p => ({ ...p, kind: 'staff', loading: true, error: undefined, rows: p.kind === 'staff' ? p.rows : [], one: undefined }));
-      whereThen(id => {
-        if (id <= 0) {
-          setPeople(p => ({ ...p, loading: false }));
-          return setSync(x => ({ ...x, running: false, staff: 'err', error: id === 0 ? 'افتح المدرسة في EMIS ثم أعد المزامنة' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' }));
-        }
-        emisRef.current?.injectJavaScript('window.__emisStaffList&&window.__emisStaffList();true;');
-      });
-    };
+    setSync(() => ({ running: true, steps: SYNC_STEPS.map(x => ({ ...x, st: 'wait' as SyncStep })) }));
+    syncStep('students', 'run');
     withEmisData({
       force: true,
       live: true,
       onDone: res => {
-        if (res.error) {
-          setSync(x => ({ ...x, students: 'err', error: res.error }));
-        } else {
-          setRoster(r => ({ ...r, running: false, error: undefined, rows: res.rows, cachedAt: res.t, school: res.school || r.school }));
-          setSync(x => ({ ...x, students: 'ok' }));
-        }
-        staffStep();
+        if (res.error) return syncFail('students', res.error);
+        const rows = (res.rows || []).filter(r => !r.failed && r.id != null);
+        setRoster(r => ({ ...r, running: false, error: undefined, rows: res.rows, cachedAt: res.t, school: res.school || r.school }));
+        if (peopleRef.current.kind === 'students') setPeople(p => ({ ...p, rows: studentRows(res.rows || []), school: res.school || p.school }));
+        syncStep('students', 'ok', String(rows.length));
+        syncStep('records', 'run', `0/${rows.length}`);
+        emisRef.current?.injectJavaScript(`window.__emisArchive&&window.__emisArchive('students',${JSON.stringify(rows.map(r => Number(r.id)))},false,'emis_syncrec_v1');true;`);
       },
     });
+  };
+  const syncStaff = () => {
+    syncStep('staff', 'run');
+    setPeople(p => ({ ...p, kind: 'staff', loading: true, error: undefined, rows: p.kind === 'staff' ? p.rows : [], one: undefined }));
+    whereThen(id => {
+      if (id <= 0) {
+        setPeople(p => ({ ...p, loading: false }));
+        return syncFail('staff', id === 0 ? 'افتح المدرسة في EMIS ثم أعد المزامنة' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة');
+      }
+      emisRef.current?.injectJavaScript('window.__emisStaffList&&window.__emisStaffList();true;');
+    });
+  };
+  const syncLists = () => {
+    syncStep('lists', 'run');
+    emisRef.current?.injectJavaScript(`window.__emisArchive&&window.__emisArchive('staff',[],false,'emis_syncrec_v1');true;`);
+  };
+  // نتائج ملفات الطلاب الكاملة / قوائم الاختيارات (تُستدعى من رسائل EMIS: تستعمل المراجع فقط)
+  const onSyncRec = (raw: string) => {
+    let r: { kind?: string; running?: boolean; done?: number; total?: number; error?: string; recs?: Record<string, unknown>; opts?: Opts; failed?: number[] };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!syncRef.current.running) return;
+    const staff = r.kind === 'staff';
+    const key = staff ? 'lists' : 'records';
+    if (r.error) return syncFail(key, r.error);
+    if (r.running) return syncStep(key, 'run', `${r.done || 0}/${r.total || 0}`);
+    const c = emisCache.current;
+    if (staff) c.optsStaff = { ...c.optsStaff, ...(r.opts || {}) };
+    else {
+      c.optsStudents = { ...c.optsStudents, ...(r.opts || {}) };
+      Object.entries(r.recs || {}).forEach(([id, rec]) => (c.students[Number(id)] = rec));
+    }
+    c.t = Date.now();
+    syncStep(key, 'ok', staff ? '' : `${Object.keys(r.recs || {}).length}${r.failed?.length ? ` · تعذّر ${r.failed.length}` : ''}`);
+    if (staff) syncDone();
+    else syncStaff();
   };
   // (v8.58) سطر الموظف في القائمة: الاختصاص والتحصيل والمنصب والصورة والحقول الناقصة من سجله في EMIS
   const staffRow = (e: { id: number; name: string; isTeacher: boolean; classification?: string; job?: string; rec?: unknown }): PersonRow => {
@@ -1367,7 +1445,11 @@ function Main() {
   const openPerson = (id: number) => {
     const kind = peopleRef.current.kind === 'staff' ? 'staff' : 'student';
     const row = peopleRef.current.rows.find(r => r.id === id);
-    setPeople(p => ({ ...p, one: { id, loading: true, data: row?.rec } }));
+    // (v8.61) يُعرض فوراً من المزامنة الشاملة ثم يُحدَّث من EMIS
+    const c = emisCache.current;
+    const cached = row?.rec || (kind === 'staff' ? c.staff[id] : c.students[id]);
+    const opts = kind === 'staff' ? c.optsStaff : c.optsStudents;
+    setPeople(p => ({ ...p, one: { id, loading: true, data: cached ? withStatus(cached) : undefined, opts: Object.keys(opts).length ? opts : undefined } }));
     emisRef.current?.injectJavaScript(`window.__emisGetOne&&window.__emisGetOne(${JSON.stringify(kind)},${Number(id)});true;`);
   };
   const onOne = (raw: string) => {

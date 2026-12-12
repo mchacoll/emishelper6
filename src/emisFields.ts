@@ -71,7 +71,7 @@ export const STAFF_SECTIONS: Section[] = [
       f('التحصيل الدراسي', 'educationLevel', { list: 'تحصیل الدراسي' }, true),
       f('اسم الكلية / المعهد', 'universityName'),
       f('سنة التخرج', 'graduationYear', 'year'),
-      f('الاختصاص', 'specialization', 'text', true),
+      f('الاختصاص', 'specialization', { list: 'الإختصاص' }, true),
       f('النصاب الأسبوعي', 'weeklyTeachingQuota', 'num'),
       f('ذوي الاحتياجات الخاصة', 'specialNeedsInformation'),
     ],
