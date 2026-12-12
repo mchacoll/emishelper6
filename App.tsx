@@ -151,6 +151,7 @@ function Main() {
   const [people, setPeople] = useState<PeopleState>({ visible: false, kind: 'staff', loading: false, rows: [] });
   const peopleRef = useRef(people);
   peopleRef.current = people;
+  const toolsBack = useRef<(() => boolean) | null>(null);
   const [recOn, setRecOn] = useState(false); // (v8.55) «سحب حقول EMIS» يعمل الآن
   const [emisOk, setEmisOk] = useState(false); // (v8.51) هل EMIS مفتوح على «إدارة الطلاب» لمدرسة
   const [barLog, setBarLog] = useState<Record<Pane, string>>({ site: '', emis: '' });
@@ -868,6 +869,8 @@ function Main() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (pageRef.current !== 'web') {
+        // (v8.57) داخل قسم في الأدوات: الرجوع إلى الأقسام أولاً
+        if (pageRef.current === 'tools' && toolsBack.current?.()) return true;
         setShowTools(false);
         setShowSettings(false);
         return true;
@@ -1893,7 +1896,7 @@ function Main() {
         {/* (v8.51) صفحتا الأدوات والإعدادات داخل التطبيق (فوق الصفحات، تحت الشريط السفلي) */}
         {showTools ? (
           <View style={[styles.stacked, { zIndex: 20, elevation: 20, backgroundColor: colors.bg }]}>
-            <ToolsScreen inline visible onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} recOn={recOn} />
+            <ToolsScreen inline visible onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} recOn={recOn} backRef={toolsBack} />
           </View>
         ) : null}
         {showSettings ? (
