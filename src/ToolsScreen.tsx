@@ -11,6 +11,7 @@ export type ToolKey =
   | 'form6'
   | 'sheet56'
   | 'sheet14'
+  | 'sheetGen'
   | 'sheetWj'
   | 'roster'
   | 'stats'
@@ -36,6 +37,7 @@ export function ToolsScreen(props: { visible: boolean; onClose: () => void; onTo
         { k: 'form6', icon: 'file-document-edit-outline', title: 'استمارة السادس', sub: 'الامتحانات العامة', tone: 'gold' },
         { k: 'sheet56', icon: 'table-edit', title: 'الدرجات الشهرية', sub: 'الخامس والسادس', tone: 'gold' },
         { k: 'sheet14', icon: 'notebook-edit-outline', title: 'سجل الأولية', sub: 'الأول – الرابع', tone: 'gold' },
+        { k: 'sheetGen', icon: 'notebook-multiple', title: 'سجل الأولية العام', sub: 'لكل المدارس الابتدائية — الاسم من EMIS', tone: 'gold' },
         { k: 'sheetWj', icon: 'notebook-heart-outline', title: 'سجل درجات الوجدان', sub: 'الصفوف الأولية — مدرسة الوجدان', tone: 'gold' },
       ],
     },

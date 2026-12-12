@@ -112,10 +112,72 @@ assert '{{RN}}' in c0n
 fwj['row'] = fwj['row'].replace(c0, c0n, 1)
 assert '{{COUNT}}' in [p for p in fwj['parts'] if p['name'] == 'word/document.xml'][0]['data']
 
+# ---- (v8.54) سجل الصفوف الأولية العام لكل المدارس الابتدائية: صفحة واحدة (24 تلميذاً) تتكرر لكل صفحة
+def build_gen(src):
+    z = zipfile.ZipFile(src)
+    slim = lambda x: re.sub(r' w14:(paraId|textId)="[^"]*"', '', re.sub(r' w:rsid\w*="[^"]*"', '', x))
+    parts = {n: slim(z.read(n).decode('utf8')) for n in z.namelist() if not n.endswith('/')}
+    doc = parts['word/document.xml']
+    b0 = doc.index('<w:body>') + 8
+    b1 = doc.index('<w:sectPr', b0)
+    body = doc[b0:b1]
+    t0, t1 = body.index('<w:tbl>'), body.index('</w:tbl>') + 8
+    pre, tbl, post = body[:t0], body[t0:t1], body[t1:]
+    rows = re.findall(r'<w:tr[ >].*?</w:tr>', tbl, re.S)
+    assert len(rows) == 26, len(rows)
+
+    def student_row(r):
+        cells = re.findall(r'<w:tc>.*?</w:tc>', r, re.S)
+        # ت: رقم عادي بدل الترقيم التلقائي «1.» (بدون نقطة أو شرطة)
+        c0 = cells[0]
+        n0 = re.sub(r'<w:numPr>.*?</w:numPr>', '', c0, flags=re.S)
+        n0 = re.sub(r'<w:pStyle w:val="[^"]*" />', '', n0)  # نمط «فقرة قائمة» يضيف إزاحة تكسر الرقم على سطرين
+        n0 = n0.replace('</w:p>', '<w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" /><w:b /><w:bCs /><w:sz w:val="28" /><w:szCs w:val="28" /></w:rPr><w:t>{{RN}}</w:t></w:r></w:p>', 1)
+        r = r.replace(c0, n0, 1)
+        return r.replace(cells[2], name_cell(cells[2]), 1)
+    row, last = student_row(rows[2]), student_row(rows[25])
+    table = tbl[:tbl.index(rows[2])] + '{{ROWS}}' + tbl[tbl.index(rows[25]) + len(rows[25]):]
+    assert '{{RN}}' in row and '{{N}}' in row and '{{N}}' in last
+
+    # الرأس: ثلاث فقرات مرتبة بالمسافات ← جدول بلا حدود بثلاثة أعمدة (يتسع لأي اسم مدرسة)
+    heads = re.findall(r'<w:p[ >].*?</w:p>', pre, re.S)
+    first_p = heads[0]
+    font = '<w:rFonts w:ascii="Times New Roman" w:eastAsia="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" />'
+    def run(t, color=None, b=False):
+        return ('<w:r><w:rPr>' + font + ('<w:b /><w:bCs />' if b else '') + (f'<w:color w:val="{color}" />' if color else '')
+                + f'<w:sz w:val="32" /><w:szCs w:val="32" /><w:rtl /></w:rPr><w:t xml:space="preserve">{t}</w:t></w:r>')
+    def para(runs, jc):
+        return f'<w:p><w:pPr><w:bidi /><w:spacing w:after="0" w:line="240" w:lineRule="auto" /><w:jc w:val="{jc}" /></w:pPr>{runs}</w:p>'
+    def cell(w, ps):
+        return f'<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa" /><w:tcBorders>{nob4}</w:tcBorders><w:vAlign w:val="top" /></w:tcPr>{ps}</w:tc>'
+    nob4 = ''.join(f'<w:{s} w:val="nil" />' for s in ('top', 'left', 'bottom', 'right'))
+    nob = ''.join(f'<w:{s} w:val="nil" />' for s in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'))
+    head = ('<w:tbl><w:tblPr><w:bidiVisual /><w:tblW w:w="11250" w:type="dxa" /><w:tblInd w:w="108" w:type="dxa" />'
+            f'<w:tblBorders>{nob}</w:tblBorders><w:tblLayout w:type="fixed" /><w:tblCellMar><w:left w:w="57" w:type="dxa" /><w:right w:w="57" w:type="dxa" /></w:tblCellMar></w:tblPr>'
+            '<w:tblGrid><w:gridCol w:w="4250" /><w:gridCol w:w="3900" /><w:gridCol w:w="3100" /></w:tblGrid><w:tr>'
+            + cell(4250, para(run('إدارة'), 'right') + para(run('مدرسة', 'FF0000'), 'right') + para('{{SCHOOLRUN}}', 'right'))
+            + cell(3900, para(run('سجل درجات الصفوف الاولية', '7030A0'), 'center') + para(run('لامتحانات            السنة', '0070C0'), 'center')
+                   + para(run('للعام الدراسي {{Y1}} – {{Y2}}', 'FF0000'), 'center'))
+            + cell(3100, para(run('الصف: ') + run('{{GRADE}}', b=True), 'right') + para(run('الشعبة: ') + run('{{SECTION}}', b=True), 'right'))
+            + '</w:tr></w:tbl>')
+
+    # بعد الجدول: سطر الإحصاء والتواقيع فقط (بدون الفقرات الفارغة الأخيرة)
+    foot_ps = re.findall(r'<w:p[ >].*?</w:p>', post, re.S)
+    sig_i = next(i for i, p in enumerate(foot_ps) if 'مرشدة الصف' in p)
+    foot = ''.join(foot_ps[:sig_i + 1])
+    foot = sub_text(foot, '(     ) ', '( {{COUNT}} ) ', 1)
+    parts['word/document.xml'] = doc[:b0] + '{{BODY}}' + doc[b1:]
+    order = [n for n in z.namelist() if not n.endswith('/')]
+    return {'parts': [{'name': n, 'data': parts[n]} for n in order], 'first': first_p, 'head': head, 'table': table,
+            'row': row, 'last': last, 'foot': foot, 'perPage': 24}
+fgen = build_gen('assets/templates/grades14-general.docx')
+
 with open('src/gradesheets.generated.ts', 'w', encoding='utf8') as f:
     f.write('// مولَّد بواسطة scripts/build-gradesheets.py من assets/templates — لا تعدّله يدوياً\n')
     f.write('export type SheetTpl = { parts: { name: string; data: string }[]; row: string; capacity: number };\n')
     f.write('export const SHEET_56: SheetTpl = ' + json.dumps(f56, ensure_ascii=False) + ';\n')
     f.write('export const SHEET_14: SheetTpl = ' + json.dumps(f14, ensure_ascii=False) + ';\n')
     f.write('export const SHEET_WJ: SheetTpl = ' + json.dumps(fwj, ensure_ascii=False) + ';\n')
+    f.write('export type PagedTpl = { parts: { name: string; data: string }[]; first: string; head: string; table: string; row: string; last: string; foot: string; perPage: number };\n')
+    f.write('export const SHEET_GEN: PagedTpl = ' + json.dumps(fgen, ensure_ascii=False) + ';\n')
 print('ok', 'f56 capacity', f56['capacity'], 'f14 capacity', f14['capacity'], 'wj capacity', fwj['capacity'])

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.45.0
+// @version      8.54.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3788,6 +3788,9 @@
           const total = j && j.meta && j.meta.totalCount;
           if (!data.length || (total ? page * 3000 >= total : data.length < 3000)) break;
         }
+        // (v8.54) اسم المدرسة من EMIS نفسه (لا من موقع الطلاب)
+        let school = '';
+        try { const en = unwrap(await emisApi('/ministryentity/getministryentityinformation/' + sm[1])); school = clean(String((en && en.name) || '')); } catch { /* ignore */ }
         let econ = [];
         try { econ = await optList('/selectoption/' + encodeURIComponent('حالة الاقتصادية')); } catch { /* ignore */ }
         const econMap = new Map(econ.map(x => [String(oVal(x)), oTxt(x)]));
@@ -3849,7 +3852,7 @@
         };
         await Promise.all([worker(), worker(), worker()]);
         if (!window.__emisRosterStop) { try { localStorage.setItem(seedKey, JSON.stringify(rows.filter(r => !r.failed))); } catch { /* ignore */ } }
-        out({ running: false, done, total: list.length, failed, stopped: !!window.__emisRosterStop, rows });
+        out({ running: false, done, total: list.length, failed, stopped: !!window.__emisRosterStop, rows, school });
       } catch (e) {
         out({ running: false, error: (e && e.message) || String(e) });
       } finally { rosterBusy = false; }

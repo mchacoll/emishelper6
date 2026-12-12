@@ -779,13 +779,7 @@ function Main() {
             // طلب زر «إرسال إلى EMIS»: يتولاه التطبيق فقط (لا يُمرَّر لـ EMIS حتى لا يُسجَّل مرتين)
             if (m.k === K_SEND) return void (str && onSendRequest(str));
             if (m.k === 'emis_site_places_v1') {
-              // يُستخدم لتصحيح المكان، ولاسم المدرسة في رأس الكشوفات
-              try {
-                const sc = JSON.parse(str || '{}').school;
-                if (sc) setRoster(r => ({ ...r, school: sc }));
-              } catch {
-                /* ignore */
-              }
+              // يُستخدم لتصحيح المكان فقط (v8.54: اسم المدرسة من EMIS حصراً)
               if (placeFix.visible && placeFix.step === 'site') onSitePlaces(str);
               return;
             }
@@ -923,8 +917,8 @@ function Main() {
 
   /* ===================== (v8.34) نسخة EMIS في الهاتف: تُقرأ في الخلفية بصمت، والأدوات تفتح منها فوراً ===================== */
   // live: يعرض النسخة المحفوظة فوراً ثم يزامن الطلاب الجدد ويعيد النتيجة · quick: مزامنة سريعة (الجدد فقط)
-  type CacheWaiter = { force?: boolean; live?: boolean; quick?: boolean; onSync?: (on: boolean) => void; onProgress?: (done: number, total: number) => void; onDone: (r: { rows?: RosterRow[]; t?: number; error?: string }) => void };
-  const cacheStore = useRef<Record<string, { t: number; rows: RosterRow[] }>>({});
+  type CacheWaiter = { force?: boolean; live?: boolean; quick?: boolean; onSync?: (on: boolean) => void; onProgress?: (done: number, total: number) => void; onDone: (r: { rows?: RosterRow[]; t?: number; error?: string; school?: string }) => void };
+  const cacheStore = useRef<Record<string, { t: number; rows: RosterRow[]; school?: string }>>({});
   const cacheRun = useRef(false);
   const cacheWaiters = useRef<CacheWaiter[]>([]);
   const cacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -937,7 +931,12 @@ function Main() {
       })
       .catch(() => {});
   }, []);
-  const flushCache = (r: { rows?: RosterRow[]; t?: number; error?: string }) => {
+  /** (v8.54) اسم المدرسة في كل الكشوفات والاستمارات: من EMIS حصراً */
+  const noteSchool = (sc?: string) => {
+    if (sc) setRoster(r => (r.school === sc ? r : { ...r, school: sc }));
+  };
+  const flushCache = (r: { rows?: RosterRow[]; t?: number; error?: string; school?: string }) => {
+    noteSchool(r.school);
     const ws = cacheWaiters.current;
     cacheWaiters.current = [];
     ws.forEach(w => w.onDone(r));
@@ -977,8 +976,9 @@ function Main() {
     whereThen(id => {
       if (id <= 0) return w.onDone({ error: id === 0 ? 'افتح «إدارة الطلاب» للمدرسة في EMIS' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' });
       const c = cacheStore.current[String(id)];
-      if (c && !w.force) {
-        w.onDone({ rows: c.rows, t: c.t });
+      if (c && !w.force && c.school) {
+        noteSchool(c.school);
+        w.onDone({ rows: c.rows, t: c.t, school: c.school });
         if (!w.live) return;
         // (v8.45) مزامنة سريعة في الخلفية: الطلاب الجدد يظهرون دون انتظار
         w.onSync?.(true);
@@ -1010,7 +1010,7 @@ function Main() {
     refreshSoonTimer.current = setTimeout(() => refreshCache(true), 20000);
   };
   const onCache = (raw: string) => {
-    let r: { busy?: boolean; noPage?: boolean; running?: boolean; done?: number; total?: number; rows?: RosterRow[]; error?: string; schoolId?: number; t?: number };
+    let r: { busy?: boolean; noPage?: boolean; running?: boolean; done?: number; total?: number; rows?: RosterRow[]; error?: string; schoolId?: number; t?: number; school?: string };
     try {
       r = JSON.parse(raw);
     } catch {
@@ -1031,12 +1031,12 @@ function Main() {
     if (cacheTimer.current) clearTimeout(cacheTimer.current);
     if (r.error || !r.rows || !r.schoolId) return flushCache({ error: r.error || 'تعذّرت القراءة' });
     const t = Date.now();
-    cacheStore.current = { ...cacheStore.current, [String(r.schoolId)]: { t, rows: r.rows } };
+    cacheStore.current = { ...cacheStore.current, [String(r.schoolId)]: { t, rows: r.rows, school: r.school || '' } };
     // نحتفظ بآخر 8 مدارس فقط
     const keys = Object.keys(cacheStore.current).sort((a, b) => cacheStore.current[b].t - cacheStore.current[a].t);
     for (const k of keys.slice(8)) delete cacheStore.current[k];
     AsyncStorage.setItem(K_CACHE_APP, JSON.stringify(cacheStore.current)).catch(() => {});
-    flushCache({ rows: r.rows, t });
+    flushCache({ rows: r.rows, t, school: r.school || '' });
   };
   // تحديث صامت: بعد التشغيل، وعند الرجوع للتطبيق، وكل 30 دقيقة
   const refreshCacheRef = useRef(refreshCache);
@@ -1063,7 +1063,6 @@ function Main() {
   const loadRoster = (force = false) => {
     setRoster(r => ({ visible: true, running: true, done: 0, total: 0, school: r.school, syncing: false }));
     // اسم المدرسة لرأس الكشف (من موقع الطلاب إن كان مفتوحاً)
-    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
     withEmisData({
       force,
       quick: true,
@@ -1085,7 +1084,6 @@ function Main() {
     [stage.replace(/\s*(ال)?ابتدائي(ة|ه)?/g, '').replace(/\s+/g, ' ').trim(), room].filter(Boolean).join(' ');
   const startSheet = (kind: SheetKind) => {
     toast('جارٍ تجهيز القائمة…');
-    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
     withEmisData({
       onDone: res => {
         if (res.error) return void Alert.alert(SHEET_TITLE[kind], res.error);
@@ -1110,9 +1108,9 @@ function Main() {
     const title = classShort(sel[0].stage || '', sel[0].room || '');
     setSheetBusy(true);
     try {
-      const fname = (sp.kind === '56' ? 'قائمة درجات شهرية - ' : sp.kind === 'wj' ? 'سجل درجات الوجدان - ' : 'سجل درجات - ') + title.replace(/[\\/:*?"<>|]+/g, ' ');
+      const fname = (sp.kind === '56' ? 'قائمة درجات شهرية - ' : sp.kind === 'wj' ? 'سجل درجات الوجدان - ' : sp.kind === 'gen' ? 'سجل درجات الأولية - ' : 'سجل درجات - ') + title.replace(/[\\/:*?"<>|]+/g, ' ');
       const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
-      await FileSystem.writeAsStringAsync(uri, gradeSheetDocxBase64(sp.kind, sel, schoolShort(roster.school || ''), title, settingsRef.current.nameMode || '4'), { encoding: FileSystem.EncodingType.Base64 });
+      await FileSystem.writeAsStringAsync(uri, gradeSheetDocxBase64(sp.kind, sel, schoolShort(roster.school || ''), title, settingsRef.current.nameMode || '4', classShort(sel[0].stage || '', ''), sel[0].room || ''), { encoding: FileSystem.EncodingType.Base64 });
       setSheetPick(null);
       await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: fname });
     } catch (e) {
@@ -1126,6 +1124,7 @@ function Main() {
     if (k === 'form6') directForm6();
     else if (k === 'sheet56') startSheet('56');
     else if (k === 'sheet14') startSheet('14');
+    else if (k === 'sheetGen') startSheet('gen');
     else if (k === 'sheetWj') startSheet('wj');
     else if (k === 'roster') openRoster();
     else if (k === 'stats') startStats();
@@ -1160,7 +1159,6 @@ function Main() {
   };
   const openQeed = (variant: QeedVariant) => {
     setQeed(q => ({ visible: true, variant, loading: true, rows: [], entries: [], busy: false, style: q.style }));
-    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
     whereThen(async id => {
       qeedSchool.current = id;
       const entries = id > 0 ? await qeedLoad(id) : [];
@@ -1254,7 +1252,6 @@ function Main() {
   const directForm6 = () => {
     toast('جارٍ تجهيز استمارة السادس الابتدائي…');
     // اسم المدرسة لرأس الاستمارة (من موقع الطلاب إن كان مفتوحاً)
-    injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
     withEmisData({
       onDone: res => {
         if (res.error) return void Alert.alert('استمارة السادس الابتدائي', res.error);
@@ -1461,13 +1458,13 @@ function Main() {
     } catch {
       return;
     }
-    setStats(x => ({ ...x, ...(r.school ? { school: r.school } : {}), [r.source]: { ...r, running: !!r.running } }));
+    setStats(x => ({ ...x, [r.source]: { ...r, running: !!r.running } }));
   };
   const exportStats = async (rows: StatRow[], kind: 'word' | 'pdf') => {
     try {
       // (v8.50) تصميم رسمي: Word أو PDF
       const { headers, rows: data } = statsToRows(rows);
-      const school = stats.school || roster.school || '';
+      const school = roster.school || '';
       if (kind === 'word') {
         const uri = (FileSystem.cacheDirectory || '') + 'إحصاء المدرسة.docx';
         await FileSystem.writeAsStringAsync(uri, statsDocxBase64(headers, data, school), { encoding: FileSystem.EncodingType.Base64 });
@@ -1770,7 +1767,7 @@ function Main() {
             بوابة EMIS
           </T>
           <T style={{ color: 'rgba(255,255,255,0.7)', fontSize: 11.5 }} numberOfLines={1}>
-            {roster.school || stats.school || 'مساعد تسجيل الطلاب'}
+            {roster.school || 'مساعد تسجيل الطلاب'}
           </T>
         </View>
         {emisOk ? (
@@ -1983,7 +1980,7 @@ function Main() {
         onFix={fixAudit}
       />
       <StatsScreen
-        state={stats}
+        state={{ ...stats, school: roster.school || undefined }}
         onClose={() => {
           if (stats.emis.running) emisRef.current?.injectJavaScript('window.__emisStatsStop=true;true;');
           setStats(x => ({ ...x, visible: false }));
