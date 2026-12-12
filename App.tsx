@@ -122,6 +122,10 @@ function Main() {
   const [moving, setMoving] = useState<number | null>(null);
   const [sharing, setSharing] = useState<number | null>(null);
   const [showTools, setShowTools] = useState(false);
+  // (v8.51) الصفحة الظاهرة فوق الشريط السفلي
+  const page: 'web' | 'tools' | 'settings' = showSettings ? 'settings' : showTools ? 'tools' : 'web';
+  const pageRef = useRef(page);
+  pageRef.current = page;
   const [sheetPick, setSheetPick] = useState<{ kind: SheetKind; options: { key: string; label: string; count: number }[]; rows: RosterRow[] } | null>(null);
   const [sheetBusy, setSheetBusy] = useState(false);
   const [qeed, setQeed] = useState<QeedState>({ visible: false, variant: 'generic', loading: false, rows: [], entries: [], busy: false, style: { color: '000000', bold: true } });
@@ -143,6 +147,7 @@ function Main() {
   const [errors, setErrors] = useState<LogLine[]>([]);
   const [reloadKey, setReloadKey] = useState({ site: 0, emis: 0 });
   const [loading, setLoading] = useState<Record<Pane, boolean>>({ site: true, emis: true });
+  const [emisOk, setEmisOk] = useState(false); // (v8.51) هل EMIS مفتوح على «إدارة الطلاب» لمدرسة
   const [barLog, setBarLog] = useState<Record<Pane, string>>({ site: '', emis: '' });
   const [script, setScript] = useState<{ source: string; version: string } | null>(null);
   const [update, setUpdate] = useState<Manifest | null>(null);
@@ -857,6 +862,11 @@ function Main() {
   /* ---------- زر الرجوع في أندرويد ---------- */
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (pageRef.current !== 'web') {
+        setShowTools(false);
+        setShowSettings(false);
+        return true;
+      }
       const p = activeRef.current;
       if (p === 'excel') {
         setActive('site');
@@ -946,6 +956,7 @@ function Main() {
   };
   const onWhere = (id: number) => {
     if (whereTimer.current) clearTimeout(whereTimer.current);
+    if (id >= 0) setEmisOk(id > 0);
     const ws = whereWaiters.current;
     whereWaiters.current = [];
     ws.forEach(cb => cb(id));
@@ -1108,7 +1119,7 @@ function Main() {
     }
   };
   const onTool = (k: ToolKey) => {
-    setShowTools(false);
+    // (v8.51) صفحة الأدوات تبقى خلف نافذة الأداة، فالرجوع يعود إليها
     if (k === 'form6') directForm6();
     else if (k === 'sheet56') startSheet('56');
     else if (k === 'sheet14') startSheet('14');
@@ -1717,7 +1728,10 @@ function Main() {
           onMessage={onMessage(p)}
           onNavigationStateChange={onNav(p)}
           onLoadStart={() => setLoading(l => ({ ...l, [p]: true }))}
-          onLoadEnd={() => setLoading(l => ({ ...l, [p]: false }))}
+          onLoadEnd={() => {
+            setLoading(l => ({ ...l, [p]: false }));
+            if (p === 'emis') setTimeout(() => whereThen(() => {}), 1500);
+          }}
           javaScriptEnabled
           domStorageEnabled
           sharedCookiesEnabled
@@ -1742,33 +1756,37 @@ function Main() {
     <SafeAreaView style={[styles.fill, { backgroundColor: colors.header }]} edges={['top']}>
       <StatusBar style="light" />
 
-      {/* الشريط العلوي */}
+      {/* (v8.51) الرأس: الشعار والاسم واسم المدرسة وحالة EMIS */}
       <View style={styles.header}>
-        <View style={styles.segment}>
-          <Seg icon="school-outline" label="الطلاب" on={active === 'site' || (split && active !== 'excel')} onPress={() => setActive('site')} />
-          <Seg icon="bank-outline" label="EMIS" on={active === 'emis' && !split} onPress={() => {
-            if (emisStale.current) {
-              emisStale.current = false;
-              emisRef.current?.injectJavaScript('location.reload();true;');
-            }
-            setActive('emis');
-          }} />
+        <View style={styles.logo}>
+          <Icon name="bank-transfer" size={22} color={colors.navyDark} />
         </View>
-        <IconButton
-          icon="refresh"
-          onPress={() => reload(split || active === 'excel' ? 'emis' : active)}
-          onLongPress={() => {
-            reload('site');
-            reload('emis');
-            toast('إعادة تحميل الشاشتين');
-          }}
-          accessibilityLabel="إعادة تحميل"
-        />
-        {pendingUpdate ? (
-          <IconButton icon="download" bg={colors.gold} color={colors.navy} onPress={() => setUpdate(pendingUpdate)} accessibilityLabel="تحديث جديد" />
+        <View style={{ flex: 1 }}>
+          <T bold style={{ color: '#fff', fontSize: 16 }} numberOfLines={1}>
+            بوابة EMIS
+          </T>
+          <T style={{ color: 'rgba(255,255,255,0.7)', fontSize: 11.5 }} numberOfLines={1}>
+            {roster.school || stats.school || 'مساعد تسجيل الطلاب'}
+          </T>
+        </View>
+        {emisOk ? (
+          <View style={styles.status}>
+            <View style={styles.statusDot} />
+            <T style={{ color: '#7FE0B0', fontSize: 11 }}>EMIS متصل</T>
+          </View>
         ) : null}
-        <IconButton icon="toolbox-outline" color={colors.gold} onPress={() => setShowTools(true)} accessibilityLabel="الأدوات" />
-        <IconButton icon="cog-outline" onPress={() => setShowSettings(true)} accessibilityLabel="الإعدادات" />
+        {page === 'web' ? (
+          <IconButton
+            icon="refresh"
+            onPress={() => reload(active === 'excel' ? 'emis' : active)}
+            onLongPress={() => {
+              reload('site');
+              reload('emis');
+              toast('إعادة تحميل الشاشتين');
+            }}
+            accessibilityLabel="إعادة تحميل"
+          />
+        ) : null}
       </View>
 
       <View style={[styles.fill, { backgroundColor: colors.bg }]}>
@@ -1779,22 +1797,18 @@ function Main() {
         </View>
 
 
-        {/* شريط صغير أثناء الفحص/الإرسال */}
-        {busyText ? (
-          <SafeAreaView edges={['bottom']} style={styles.busyWrap} pointerEvents="none">
-            <View style={styles.busy}>
-              <ActivityIndicator color="#fff" size="small" />
-              <T bold style={{ color: '#fff', fontSize: 13, flex: 1 }} numberOfLines={1}>
-                {busyText}
-              </T>
-            </View>
-          </SafeAreaView>
+        {/* (v8.51) صفحتا الأدوات والإعدادات داخل التطبيق (فوق الصفحات، تحت الشريط السفلي) */}
+        {showTools ? (
+          <View style={[styles.stacked, { zIndex: 20, elevation: 20, backgroundColor: colors.bg }]}>
+            <ToolsScreen inline visible onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} />
+          </View>
         ) : null}
-      </View>
-
-      <PreviewModal preview={preview} onCancel={previewCancel} onSend={previewSend} />
-
+        {showSettings ? (
+          <View style={[styles.stacked, { zIndex: 21, elevation: 21, backgroundColor: colors.bg }]}>
       <SettingsScreen
+        inline
+        pendingUpdate={pendingUpdate ? pendingUpdate.version : ''}
+        onOpenUpdate={() => pendingUpdate && setUpdate(pendingUpdate)}
         visible={showSettings}
         settings={settings}
         errors={errors}
@@ -1869,6 +1883,71 @@ function Main() {
         }}
         versionText={`التطبيق v${installedVersion()} (بناء ${installedBuild()}) · السكربت v${script?.version || '?'}`}
       />
+          </View>
+        ) : null}
+
+        {/* شريط صغير أثناء الفحص/الإرسال */}
+        {busyText ? (
+          <SafeAreaView edges={['bottom']} style={styles.busyWrap} pointerEvents="none">
+            <View style={styles.busy}>
+              <ActivityIndicator color="#fff" size="small" />
+              <T bold style={{ color: '#fff', fontSize: 13, flex: 1 }} numberOfLines={1}>
+                {busyText}
+              </T>
+            </View>
+          </SafeAreaView>
+        ) : null}
+      </View>
+
+      {/* (v8.51) الشريط السفلي للتنقل */}
+      <SafeAreaView edges={['bottom']} style={styles.nav}>
+        <NavItem
+          icon="school-outline"
+          label="الطلاب"
+          on={page === 'web' && active !== 'emis'}
+          onPress={() => {
+            setShowTools(false);
+            setShowSettings(false);
+            setActive('site');
+          }}
+        />
+        <NavItem
+          icon="bank-outline"
+          label="EMIS"
+          on={page === 'web' && active === 'emis'}
+          onPress={() => {
+            setShowTools(false);
+            setShowSettings(false);
+            if (emisStale.current) {
+              emisStale.current = false;
+              emisRef.current?.injectJavaScript('location.reload();true;');
+            }
+            setActive('emis');
+          }}
+        />
+        <NavItem
+          icon="toolbox-outline"
+          label="الأدوات"
+          on={page === 'tools'}
+          onPress={() => {
+            setShowSettings(false);
+            setShowTools(true);
+          }}
+        />
+        <NavItem
+          icon="cog-outline"
+          label="الإعدادات"
+          badge={!!pendingUpdate}
+          on={page === 'settings'}
+          onPress={() => {
+            setShowTools(false);
+            setShowSettings(true);
+          }}
+        />
+      </SafeAreaView>
+
+      <PreviewModal preview={preview} onCancel={previewCancel} onSend={previewSend} />
+
 
       <OpsScreen
         visible={showOps}
@@ -1940,7 +2019,6 @@ function Main() {
         onExport={exportRoster}
         onForm6={() => exportForm6()}
       />
-      <ToolsScreen visible={showTools} onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} />
       <QeedScreen
         state={qeed}
         onClose={() => !qeed.busy && setQeed(q => ({ ...q, visible: false }))}
@@ -1991,11 +2069,15 @@ function Main() {
   );
 }
 
-function Seg({ icon, label, on, onPress }: { icon: IconName; label: string; on: boolean; onPress: () => void }) {
+/** (v8.51) زر في الشريط السفلي */
+function NavItem({ icon, label, on, onPress, badge }: { icon: IconName; label: string; on: boolean; onPress: () => void; badge?: boolean }) {
   return (
-    <Pressable onPress={onPress} style={[styles.seg, on && styles.segOn]}>
-      <Icon name={icon} size={16} color={on ? colors.navyDark : 'rgba(255,255,255,0.85)'} />
-      <T bold style={{ fontSize: 13, color: on ? colors.navyDark : '#fff' }} numberOfLines={1}>
+    <Pressable onPress={onPress} style={styles.navItem} accessibilityLabel={label}>
+      <View style={[styles.navPill, on && styles.navPillOn]}>
+        <Icon name={on ? (icon.replace('-outline', '') as IconName) : icon} size={22} color={on ? colors.navyDark : colors.muted} />
+        {badge ? <View style={styles.navBadge} /> : null}
+      </View>
+      <T bold={on} style={{ fontSize: 11, color: on ? colors.navyDark : colors.muted }} numberOfLines={1}>
         {label}
       </T>
     </Pressable>
@@ -2006,19 +2088,15 @@ const styles = themed(() =>
   StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center' },
-  header: {
-    flexDirection: ROW,
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    backgroundColor: colors.header,
-    borderBottomWidth: 2,
-    borderBottomColor: colors.headerLine,
-  },
-  segment: { flex: 1, flexDirection: ROW, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 14, padding: 3, gap: 3, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
-  seg: { flex: 1, flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 8, borderRadius: 11 },
-  segOn: { backgroundColor: colors.gold, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 3 },
+  header: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 6, paddingBottom: 10, backgroundColor: colors.header },
+  logo: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.gold, alignItems: 'center', justifyContent: 'center' },
+  status: { flexDirection: ROW, alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: 'rgba(30,142,90,0.18)', borderWidth: 1, borderColor: 'rgba(127,224,176,0.35)' },
+  statusDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#43C08A' },
+  nav: { flexDirection: ROW, justifyContent: 'space-around', alignItems: 'center', backgroundColor: colors.card, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 6, paddingBottom: 4 },
+  navItem: { flex: 1, alignItems: 'center', gap: 2, paddingBottom: 4 },
+  navPill: { width: 58, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  navPillOn: { backgroundColor: colors.goldSoft },
+  navBadge: { position: 'absolute', top: 2, right: 12, width: 10, height: 10, borderRadius: 5, backgroundColor: colors.red, borderWidth: 2, borderColor: colors.card },
   stacked: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#fff' },
   splitPane: { flex: 1, backgroundColor: '#fff' },
   divider: { height: 3, backgroundColor: colors.gold },

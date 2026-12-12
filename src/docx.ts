@@ -130,7 +130,7 @@ function officialHeadDocx(school: string, title: string, sub: string, usable: nu
   const titleP = `<w:p><w:pPr><w:bidi/><w:spacing w:before="120" w:after="60"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/><w:b/><w:bCs/><w:u w:val="single"/><w:sz w:val="30"/><w:szCs w:val="30"/><w:rtl/></w:rPr><w:t xml:space="preserve">${x(title)}</w:t></w:r></w:p>`;
   return (pageBreak ? para('', { pageBreak: true, after: 0 }) : '') + top + titleP + (sub ? para(run(sub, { sz: 22 }), { jc: 'center', after: 120 }) : '');
 }
-function officialSignDocx(names: string[], usable: number) {
+export function officialSignDocx(names: string[], usable: number) {
   const w = Math.floor(usable / names.length);
   return (
     para(run(' ', { sz: 10 }), { after: 300 }) +
@@ -254,7 +254,7 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
         })
         .join('');
       const table = `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${usable}" w:type="dxa"/>${border}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${order.map(k => `<w:gridCol w:w="${widths[k]}"/>`).join('')}</w:tblGrid>${hdr}${rows}</w:tbl>`;
-      const sign = officialSignDocx(['المعلم المسؤول', 'معاون المدير', 'مدير المدرسة'], usable);
+      const sign = ''; // (v8.51) بدون تواقيع ولا ختم
       return head + table + sign;
     })
     .join('');
@@ -301,7 +301,7 @@ export function statsDocxBase64(headers: string[], rows: string[][], school: str
     })
     .join('');
   const table = `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${usable}" w:type="dxa"/>${OFFICIAL_BORDERS}<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${hdr}${body}</w:tbl>`;
-  const content = officialHeadDocx(school, 'إحصائية أعداد الطلبة حسب الصف والشعبة', '', usable, false) + table + officialSignDocx(['معاون المدير', 'مدير المدرسة'], usable);
+  const content = officialHeadDocx(school, 'إحصائية أعداد الطلبة حسب الصف والشعبة', '', usable, false) + table;
   const sect = `<w:sectPr><w:pgSz w:w="${pageW}" w:h="${pageH}" w:orient="landscape"/><w:pgMar w:top="${margin}" w:right="${margin}" w:bottom="${margin}" w:left="${margin}" w:header="300" w:footer="300" w:gutter="0"/><w:bidi/></w:sectPr>`;
   return packDocx(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${content}${sect}</w:body></w:document>`);
 }

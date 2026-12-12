@@ -1,8 +1,9 @@
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { colors, radius, ROW, themed } from './theme';
-import { Card, Icon, IconButton, type IconName, SectionTitle, T } from './ui';
+import { colors, fonts, radius, ROW, themed } from './theme';
+import { Icon, IconButton, type IconName, SectionTitle, T } from './ui';
 
 export type ToolKey =
   | 'form6'
@@ -19,64 +20,115 @@ export type ToolKey =
   | 'qeedAzadi'
   | 'qeedGeneric';
 
-/** (v8.43) شاشة «الأدوات»: كل الأدوات في مكان واحد، مجمّعة */
-export function ToolsScreen(props: { visible: boolean; onClose: () => void; onTool: (k: ToolKey) => void; opsCount: number }) {
-  const Item = ({ k, icon, title, sub, gold }: { k: ToolKey; icon: IconName; title: string; sub: string; gold?: boolean }) => (
-    <Pressable onPress={() => props.onTool(k)} style={({ pressed }) => [styles.item, gold && styles.itemGold, pressed && { opacity: 0.75 }]}>
-      <View style={[styles.icon, gold && { backgroundColor: colors.goldSoft }]}>
-        <Icon name={icon} size={22} color={gold ? colors.gold : colors.navy} />
-      </View>
-      <View style={{ flex: 1, gap: 1 }}>
-        <T bold style={{ fontSize: 14 }}>{title}</T>
-        <T style={{ fontSize: 11.5, color: colors.muted, lineHeight: 17 }}>{sub}</T>
-      </View>
-      <Icon name="chevron-left" size={20} color={colors.muted} />
-    </Pressable>
-  );
-  return (
-    <Modal visible={props.visible} animationType="slide" onRequestClose={props.onClose}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: colors.header }} edges={['top', 'bottom']}>
-        <View style={styles.head}>
-          <IconButton icon="close" onPress={props.onClose} accessibilityLabel="إغلاق" />
+type ToolDef = { k: ToolKey; icon: IconName; title: string; sub: string; tone: 'gold' | 'blue' | 'green' | 'purple' };
+type Group = { title: string; items: ToolDef[] };
+
+/** (v8.51) صفحة «الأدوات»: بطاقات مرتبة في مجموعات، مع بحث */
+export function ToolsScreen(props: { visible: boolean; onClose: () => void; onTool: (k: ToolKey) => void; opsCount: number; inline?: boolean }) {
+  const [q, setQ] = useState('');
+  const groups: Group[] = [
+    {
+      title: 'الاستمارات الرسمية — الابتدائية',
+      items: [
+        { k: 'form6', icon: 'file-document-edit-outline', title: 'استمارة السادس', sub: 'الامتحانات العامة', tone: 'gold' },
+        { k: 'sheet56', icon: 'table-edit', title: 'الدرجات الشهرية', sub: 'الخامس والسادس', tone: 'gold' },
+        { k: 'sheet14', icon: 'notebook-edit-outline', title: 'سجل الأولية', sub: 'الأول – الرابع', tone: 'gold' },
+      ],
+    },
+    {
+      title: 'المتوسطة والثانوية',
+      items: [
+        { k: 'qeedAzadi', icon: 'book-account-outline', title: 'سجل ئازادي', sub: 'صفحة لكل طالب بالشعار', tone: 'purple' },
+        { k: 'qeedGeneric', icon: 'book-open-page-variant-outline', title: 'سجل الدرجات', sub: 'لأي مدرسة، بدون شعار', tone: 'purple' },
+      ],
+    },
+    {
+      title: 'الكشوف والتقارير',
+      items: [
+        { k: 'roster', icon: 'file-table-box-multiple-outline', title: 'كشف الأسماء', sub: 'Word و PDF', tone: 'blue' },
+        { k: 'stats', icon: 'chart-box-outline', title: 'إحصاء المدرسة', sub: 'ذكور وإناث — Word و PDF', tone: 'blue' },
+        { k: 'auditEmis', icon: 'card-account-phone-outline', title: 'الهاتف والبطاقة', sub: 'فحص EMIS', tone: 'blue' },
+        { k: 'auditSite', icon: 'card-account-phone-outline', title: 'الهاتف والبطاقة', sub: 'فحص موقع الطلاب', tone: 'blue' },
+      ],
+    },
+    {
+      title: 'EMIS',
+      items: [
+        { k: 'compare', icon: 'scale-balance', title: 'المقارنة', sub: 'من لم يُسجَّل بعد', tone: 'green' },
+        { k: 'transfer', icon: 'swap-horizontal', title: 'نقل طالب', sub: 'صف أو شعبة', tone: 'green' },
+        { k: 'placeFix', icon: 'map-marker-check', title: 'تصحيح المكان', sub: 'مدارس «حسب الاستمارة»', tone: 'green' },
+        { k: 'ops', icon: 'history', title: 'سجل العمليات', sub: `${props.opsCount} عملية`, tone: 'green' },
+      ],
+    },
+  ];
+  const norm = (t: string) => t.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase();
+  const nq = norm(q.trim());
+  const shown = groups
+    .map(g => ({ ...g, items: nq ? g.items.filter(it => norm(`${it.title} ${it.sub} ${g.title}`).includes(nq)) : g.items }))
+    .filter(g => g.items.length);
+  const TONE = {
+    gold: { bg: colors.goldSoft, fg: '#B98A2E' },
+    blue: { bg: colors.blueSoft, fg: colors.blue },
+    green: { bg: colors.greenSoft, fg: colors.green },
+    purple: { bg: colors.purpleSoft, fg: colors.purple },
+  };
+
+  const content = (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <View style={styles.head}>
+        <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8 }}>
+          {props.inline ? null : <IconButton icon="close" onPress={props.onClose} accessibilityLabel="إغلاق" />}
+          <Icon name="toolbox-outline" size={22} color={colors.gold} />
           <T bold style={{ color: '#fff', fontSize: 17, flex: 1 }}>
             الأدوات
           </T>
-          <Icon name="toolbox-outline" size={24} color={colors.gold} />
         </View>
-        <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 14, gap: 8, paddingBottom: 30 }}>
-          <SectionTitle>الاستمارات الرسمية (Word)</SectionTitle>
-          <Card>
-            <Item k="form6" gold icon="file-document-edit-outline" title="استمارة السادس الابتدائي — الامتحانات العامة" sub="قائمة التلاميذ المشاركين: الاسم الرباعي، الجنس، الديانة، الجنسية، التولد، اسم الأم" />
-            <Item k="sheet56" gold icon="table-edit" title="قوائم درجات الامتحانات الشهرية" sub="الخامس والسادس الابتدائي — لكل شعبة: الأسماء الثلاثية والدرجات فارغة" />
-            <Item k="sheet14" gold icon="notebook-edit-outline" title="سجل درجات الصفوف الأولية" sub="الأول إلى الرابع الابتدائي — لكل شعبة: الأسماء الثلاثية وعدد المشتركين" />
-          </Card>
-
-          <SectionTitle>المتوسطة والثانوية (Word)</SectionTitle>
-          <Card>
-            <Item k="qeedAzadi" gold icon="book-account-outline" title="سجل الدرجات — متوسطة ئازادي" sub="صفحة لكل طالب بالشعار: الاسم الرباعي والمواليد من EMIS، ورقم القيد، ورقم الصفحة، مع كشف الاختلاف" />
-            <Item k="qeedGeneric" icon="book-open-page-variant-outline" title="سجل الدرجات — المتوسطة والثانوية" sub="نفس السجل لأي متوسطة أو ثانوية، بدون شعار" />
-          </Card>
-
-          <SectionTitle>الكشوف والتقارير</SectionTitle>
-          <Card>
-            <Item k="roster" icon="file-table-box-multiple-outline" title="كشوفات الطلاب" sub="Excel و Word و PDF جاهزة للطباعة" />
-            <Item k="stats" icon="chart-box-outline" title="إحصاء المدرسة" sub="لكل صف وشعبة: ذكور وإناث، في الموقع و EMIS" />
-            <Item k="auditEmis" icon="card-account-phone-outline" title="كشف الهاتف والبطاقة — EMIS" sub="هاتف أقل من 11 رقماً، بطاقة موحدة أقل من 12، مع التصحيح" />
-            <Item k="auditSite" icon="card-account-phone-outline" title="كشف الهاتف والبطاقة — موقع الطلاب" sub="نفس الفحص على استمارات الموقع" />
-          </Card>
-
-          <SectionTitle>EMIS</SectionTitle>
-          <Card>
-            <Item k="compare" icon="scale-balance" title="مقارنة موقع الطلاب مع EMIS" sub="من سُجّل ومن لم يُسجَّل بعد" />
-            <Item k="transfer" icon="swap-horizontal" title="نقل طالب إلى صف أو شعبة" sub="يتغيّر في EMIS وفي موقع الطلاب معاً" />
-            <Item k="placeFix" icon="map-marker-check" title="تصحيح المكان والمدينة في EMIS" sub="لمدارس «حسب الاستمارة»: التوحيد، الوجدان، ابن بطوطة، ميثم التمار، عطر الورد" />
-          </Card>
-
-          <SectionTitle>السجل</SectionTitle>
-          <Card>
-            <Item k="ops" icon="history" title={`سجل العمليات (${props.opsCount})`} sub="كل إرسال وتعديل وتصحيح ونقل" />
-          </Card>
-        </ScrollView>
+        <View style={styles.search}>
+          <Icon name="magnify" size={18} color="rgba(255,255,255,0.6)" />
+          <TextInput
+            value={q}
+            onChangeText={setQ}
+            placeholder="ابحث عن أداة…"
+            placeholderTextColor="rgba(255,255,255,0.55)"
+            style={styles.searchInput}
+          />
+          {q ? (
+            <Pressable onPress={() => setQ('')} hitSlop={10}>
+              <Icon name="close-circle" size={18} color="rgba(255,255,255,0.6)" />
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+      <ScrollView contentContainerStyle={{ padding: 12, gap: 10, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
+        {shown.map(g => (
+          <View key={g.title} style={{ gap: 8 }}>
+            <SectionTitle>{g.title}</SectionTitle>
+            <View style={styles.grid}>
+              {g.items.map(it => (
+                <Pressable key={it.k} onPress={() => props.onTool(it.k)} style={({ pressed }) => [styles.tile, pressed && { opacity: 0.7, transform: [{ scale: 0.98 }] }]}>
+                  <View style={[styles.tileIcon, { backgroundColor: TONE[it.tone].bg }]}>
+                    <Icon name={it.icon} size={21} color={TONE[it.tone].fg} />
+                  </View>
+                  <T bold style={{ fontSize: 13.5 }} numberOfLines={1}>
+                    {it.title}
+                  </T>
+                  <T style={{ fontSize: 11, color: colors.muted }} numberOfLines={1}>
+                    {it.sub}
+                  </T>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ))}
+        {!shown.length ? <T style={{ textAlign: 'center', color: colors.muted, marginTop: 30 }}>لا توجد أداة بهذا الاسم</T> : null}
+      </ScrollView>
+    </View>
+  );
+  if (props.inline) return content;
+  return (
+    <Modal visible={props.visible} animationType="slide" onRequestClose={props.onClose}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.header }} edges={['top', 'bottom']}>
+        {content}
       </SafeAreaView>
     </Modal>
   );
@@ -121,10 +173,12 @@ export function SheetPicker(props: {
 
 const styles = themed(() =>
   StyleSheet.create({
-    head: { flexDirection: ROW, alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 10 },
-    item: { flexDirection: ROW, alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
-    itemGold: {},
-    icon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' },
+    head: { backgroundColor: colors.header, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 14, gap: 10 },
+    search: { flexDirection: ROW, alignItems: 'center', gap: 8, height: 40, borderRadius: 12, paddingHorizontal: 12, backgroundColor: 'rgba(255,255,255,0.1)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+    searchInput: { flex: 1, color: '#fff', fontFamily: fonts.regular, fontSize: 13.5, paddingVertical: 0, textAlign: 'right' },
+    grid: { flexDirection: ROW, flexWrap: 'wrap', gap: 8 },
+    tile: { width: '48.6%', backgroundColor: colors.card, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 12, gap: 4, shadowColor: colors.shadow, shadowOpacity: 0.05, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+    tileIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
     backdrop: { flex: 1, backgroundColor: 'rgba(10,44,66,0.55)', justifyContent: 'center', padding: 22 },
     sheet: { backgroundColor: colors.card, borderRadius: radius.lg, padding: 16, gap: 10 },
     opt: { flexDirection: ROW, alignItems: 'center', gap: 10, padding: 12, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg },

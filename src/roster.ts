@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 
-import { OFFICIAL_CSS, officialHeadHtml, officialSignHtml } from './official';
+import { OFFICIAL_CSS, officialHeadHtml } from './official';
 
 /** طالب في الكشوفات (من EMIS) */
 export type RosterRow = {
@@ -296,7 +296,6 @@ export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, f
         .join('')}
     </tbody>
   </table>
-  ${officialSignHtml(['المعلم المسؤول', 'معاون المدير', 'مدير المدرسة'])}
 </section>`;
     })
     .join('');

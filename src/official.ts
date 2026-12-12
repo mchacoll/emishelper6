@@ -63,6 +63,5 @@ tr.tot td { font-weight: 700; background: #EFEFEF; -webkit-print-color-adjust: e
 </style></head><body>
 ${officialHeadHtml(school, 'إحصائية أعداد الطلبة حسب الصف والشعبة')}
 <table><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>
-${officialSignHtml(['معاون المدير', 'مدير المدرسة'])}
 </body></html>`;
 }

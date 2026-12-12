@@ -38,6 +38,9 @@ export function SettingsScreen(props: {
   theme: 'auto' | 'light' | 'dark';
   onTheme: (t: 'auto' | 'light' | 'dark') => void;
   versionText: string;
+  inline?: boolean; // (v8.51) صفحة داخل التطبيق فوق الشريط السفلي
+  pendingUpdate?: string;
+  onOpenUpdate?: () => void;
 }) {
   const [d, setD] = useState(props.settings);
   const [showNews, setShowNews] = useState(false);
@@ -58,16 +61,29 @@ export function SettingsScreen(props: {
     setEditing(null);
   };
 
-  return (
-    <Modal visible={props.visible} animationType="slide" onRequestClose={props.onClose}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: colors.header }} edges={['top']}>
+  const body = (
+    <>
         <View style={styles.head}>
-          <IconButton icon="close" onPress={props.onClose} accessibilityLabel="إغلاق" />
-          <T bold style={{ color: '#fff', fontSize: 18, flex: 1 }}>
+          {props.inline ? <Icon name="cog-outline" size={22} color={colors.gold} /> : <IconButton icon="close" onPress={props.onClose} accessibilityLabel="إغلاق" />}
+          <T bold style={{ color: '#fff', fontSize: 17, flex: 1 }}>
             الإعدادات
           </T>
         </View>
-        <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16, gap: 8, paddingBottom: 40 }}>
+        <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 14, gap: 8, paddingBottom: 30 }}>
+          {props.pendingUpdate ? (
+            <Pressable onPress={props.onOpenUpdate} style={({ pressed }) => [styles.update, pressed && { opacity: 0.8 }]}>
+              <View style={styles.updateIcon}>
+                <Icon name="download" size={22} color="#B98A2E" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <T bold style={{ fontSize: 14 }}>تحديث جديد {props.pendingUpdate}</T>
+                <T style={{ fontSize: 11.5, color: colors.muted }}>اضغط للتثبيت</T>
+              </View>
+              <View style={styles.newBadge}>
+                <T bold style={{ color: '#fff', fontSize: 11 }}>جديد</T>
+              </View>
+            </Pressable>
+          ) : null}
           <SectionTitle>طريقة العمل</SectionTitle>
           <Card>
             <SettingRow
@@ -105,9 +121,6 @@ export function SettingsScreen(props: {
           </Card>
 
           <Button kind="gold" icon="content-save" label="حفظ الإعدادات" onPress={save} style={{ marginTop: 8 }} />
-
-          <SectionTitle>أدوات</SectionTitle>
-          <Button kind="primary" icon="toolbox-outline" label="الأدوات (الاستمارات، الكشوف، EMIS…)" onPress={props.onTools} />
 
           <SectionTitle>المدارس</SectionTitle>
           <Card>
@@ -208,7 +221,6 @@ export function SettingsScreen(props: {
           </T>
         </ScrollView>
         <SchoolEditor value={editing} onSave={putRule} onClose={() => setEditing(null)} />
-      </SafeAreaView>
       {/* (v8.42) ما الجديد: سجل التحديثات */}
       <Modal visible={showNews} animationType="slide" onRequestClose={() => setShowNews(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.header }} edges={['top', 'bottom']}>
@@ -234,6 +246,15 @@ export function SettingsScreen(props: {
           </ScrollView>
         </SafeAreaView>
       </Modal>
+    </>
+  );
+  // (v8.51) داخل التطبيق: صفحة عادية؛ وإلا نافذة كاملة
+  if (props.inline) return <View style={{ flex: 1, backgroundColor: colors.header }}>{body}</View>;
+  return (
+    <Modal visible={props.visible} animationType="slide" onRequestClose={props.onClose}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.header }} edges={['top']}>
+        {body}
+      </SafeAreaView>
     </Modal>
   );
 }
@@ -340,7 +361,10 @@ const styles = themed(() =>
   dialog: { backgroundColor: colors.card, borderRadius: radius.xl, padding: 18, gap: 12 },
   modeChip: { flex: 1, paddingVertical: 9, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg },
   modeChipOn: { backgroundColor: colors.navy, borderColor: colors.navy },
-  head: { flexDirection: ROW, alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 10 },
+  head: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
+  update: { flexDirection: ROW, alignItems: 'center', gap: 12, padding: 12, borderRadius: radius.lg, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.gold },
+  updateIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.goldSoft, alignItems: 'center', justifyContent: 'center' },
+  newBadge: { backgroundColor: colors.red, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2 },
   input: {
     backgroundColor: colors.bg,
     borderRadius: radius.md,
