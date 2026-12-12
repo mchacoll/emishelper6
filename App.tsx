@@ -17,7 +17,7 @@ import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/Plac
 import { rosterDocxBase64, statsDocxBase64 } from './src/docx';
 import { statsHtml } from './src/official';
 import { form6DocxBase64, sixthGrade } from './src/form6';
-import { gradeSheetDocxBase64, type SheetKind, sheetGrades } from './src/gradesheets';
+import { gradeSheetDocxBase64, SHEET_TITLE, type SheetKind, sheetGrades } from './src/gradesheets';
 import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { SheetPicker, type ToolKey, ToolsScreen } from './src/ToolsScreen';
@@ -1088,7 +1088,7 @@ function Main() {
     injectAct('site', '!!window.__emisSitePlaces&&window.__emisSitePlaces()', 'roster-school:site');
     withEmisData({
       onDone: res => {
-        if (res.error) return void Alert.alert(kind === '56' ? 'قوائم الدرجات الشهرية' : 'سجل الصفوف الأولية', res.error);
+        if (res.error) return void Alert.alert(SHEET_TITLE[kind], res.error);
         const rows = (res.rows || []).filter(r => !r.failed && sheetGrades(kind).includes(r.gk));
         const m = new Map<string, { key: string; label: string; count: number; ord: number }>();
         for (const r of rows) {
@@ -1110,7 +1110,7 @@ function Main() {
     const title = classShort(sel[0].stage || '', sel[0].room || '');
     setSheetBusy(true);
     try {
-      const fname = (sp.kind === '56' ? 'قائمة درجات شهرية - ' : 'سجل درجات - ') + title.replace(/[\\/:*?"<>|]+/g, ' ');
+      const fname = (sp.kind === '56' ? 'قائمة درجات شهرية - ' : sp.kind === 'wj' ? 'سجل درجات الوجدان - ' : 'سجل درجات - ') + title.replace(/[\\/:*?"<>|]+/g, ' ');
       const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
       await FileSystem.writeAsStringAsync(uri, gradeSheetDocxBase64(sp.kind, sel, schoolShort(roster.school || ''), title, settingsRef.current.nameMode || '4'), { encoding: FileSystem.EncodingType.Base64 });
       setSheetPick(null);
@@ -1126,6 +1126,7 @@ function Main() {
     if (k === 'form6') directForm6();
     else if (k === 'sheet56') startSheet('56');
     else if (k === 'sheet14') startSheet('14');
+    else if (k === 'sheetWj') startSheet('wj');
     else if (k === 'roster') openRoster();
     else if (k === 'stats') startStats();
     else if (k === 'auditSite') startAudit('site');
@@ -2042,7 +2043,7 @@ function Main() {
       />
       <SheetPicker
         visible={!!sheetPick}
-        title={sheetPick?.kind === '56' ? 'قوائم درجات الامتحانات الشهرية' : 'سجل درجات الصفوف الأولية'}
+        title={sheetPick ? SHEET_TITLE[sheetPick.kind] : ''}
         options={sheetPick?.options || []}
         busy={sheetBusy}
         onPick={pickSheet}

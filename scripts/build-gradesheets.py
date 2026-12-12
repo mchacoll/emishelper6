@@ -86,9 +86,26 @@ def f14f(x):
 f14 = build('assets/templates/grades14-record.docx', 2, 2, {'word/header2.xml': h14}, {'word/footer2.xml': f14f})
 assert '{{COUNT}}' in [p for p in f14['parts'] if p['name'] == 'word/footer2.xml'][0]['data']
 
+# ---- (v8.52) سجل الصفوف الأولية الخاص بمدرسة الوجدان (45 تلميذاً في صفحتين، والنص في مربعات نص)
+def hwj(x):
+    x = sub_text(x, 'مدرسة حُنين الابتدائية للبنات', 'مدرسة الوجدان الابتدائية', 4)
+    x = sub_text(x, 'والشعبة :', 'والشعبة : {{CLASS}}', 3)
+    x = sub_text(x, 'الصف والشعبة :', 'الصف والشعبة : {{CLASS}}', 1)
+    x = sub_text(x, 'المشتركون:   ', 'المشتركون: {{COUNT}}  ', 1)
+    return x
+fwj = build('assets/templates/grades14-wijdan.docx', 2, 2, {'word/document.xml': hwj})
+# الصفوف الإضافية (أكثر من 45): رقم التسلسل يُكتب من التطبيق
+c0 = re.search(r'<w:tc>.*?</w:tc>', fwj['row'], re.S).group(0)
+ts = iter(range(1000))
+c0n = re.sub(r'(<w:t(?: [^>]*)?>)[^<]*(</w:t>)', lambda m: m.group(1) + ('{{RN}}' if next(ts) == 0 else '') + m.group(2), c0)
+assert '{{RN}}' in c0n
+fwj['row'] = fwj['row'].replace(c0, c0n, 1)
+assert '{{COUNT}}' in [p for p in fwj['parts'] if p['name'] == 'word/document.xml'][0]['data']
+
 with open('src/gradesheets.generated.ts', 'w', encoding='utf8') as f:
     f.write('// مولَّد بواسطة scripts/build-gradesheets.py من assets/templates — لا تعدّله يدوياً\n')
     f.write('export type SheetTpl = { parts: { name: string; data: string }[]; row: string; capacity: number };\n')
     f.write('export const SHEET_56: SheetTpl = ' + json.dumps(f56, ensure_ascii=False) + ';\n')
     f.write('export const SHEET_14: SheetTpl = ' + json.dumps(f14, ensure_ascii=False) + ';\n')
-print('ok', 'f56 capacity', f56['capacity'], 'f14 capacity', f14['capacity'])
+    f.write('export const SHEET_WJ: SheetTpl = ' + json.dumps(fwj, ensure_ascii=False) + ';\n')
+print('ok', 'f56 capacity', f56['capacity'], 'f14 capacity', f14['capacity'], 'wj capacity', fwj['capacity'])
