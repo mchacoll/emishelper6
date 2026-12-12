@@ -1,5 +1,6 @@
 /* (v8.36) ملف Word (docx) للكشوفات بدون مكتبات: XML + ضغط zip بسيط (بدون ضغط، «stored»)
    من اليمين إلى اليسار، A4 عمودي/أفقي، رأس الجدول يتكرر، والأرقام لا تنكسر */
+import { acYear, todayText } from './official';
 import { type FieldKey, FIELDS, type Group, needsLandscape, type RosterOptions, type RosterRow, studentName } from './roster';
 
 /* ---------- zip (stored) ---------- */
@@ -112,6 +113,33 @@ const para = (inner: string, o: { jc?: 'center' | 'left' | 'right'; shd?: string
 const cell = (inner: string, w: number, o: { fill?: string; nowrap?: boolean; jc?: 'center' | 'right' } = {}) =>
   `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : ''}${o.nowrap ? '<w:noWrap/>' : ''}<w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:bidi/><w:spacing w:before="20" w:after="20"/>${jcXml(o.jc)}</w:pPr>${inner}</w:p></w:tc>`;
 
+/* ---------- (v8.50) الرأس والتواقيع الرسمية (Word) ---------- */
+const OFFICIAL_BORDERS = `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="single" w:sz="6" w:space="0" w:color="000000"/>`).join('')}</w:tblBorders>`;
+const NO_BORDERS = `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="nil"/>`).join('')}</w:tblBorders>`;
+const plainCell = (lines: string[], w: number, jc?: 'center') =>
+  `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${lines.map(l => `<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="20"/>${jcXml(jc)}</w:pPr>${l}</w:p>`).join('')}</w:tc>`;
+function officialHeadDocx(school: string, title: string, sub: string, usable: number, pageBreak: boolean) {
+  const w3 = Math.floor(usable / 3);
+  // الخلية الأولى يمين الصفحة (الجدول من اليمين إلى اليسار)
+  const top =
+    `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${usable}" w:type="dxa"/>${NO_BORDERS}<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="${w3}"/><w:gridCol w:w="${w3}"/><w:gridCol w:w="${usable - 2 * w3}"/></w:tblGrid><w:tr>` +
+    plainCell([run('جمهورية العراق', { b: true, sz: 24 }), run('وزارة التربية', { b: true, sz: 24 }), run(school || 'المدرسة', { b: true, sz: 24 })], w3) +
+    plainCell([run(' ', { sz: 20 })], w3) +
+    plainCell([run('العام الدراسي: ', { b: true, sz: 22 }) + run(acYear(), { b: true, sz: 22 }), run('التاريخ: ', { b: true, sz: 22 }) + run(todayText(), { b: true, sz: 22 })], usable - 2 * w3) +
+    `</w:tr></w:tbl>`;
+  const titleP = `<w:p><w:pPr><w:bidi/><w:spacing w:before="120" w:after="60"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/><w:b/><w:bCs/><w:u w:val="single"/><w:sz w:val="30"/><w:szCs w:val="30"/><w:rtl/></w:rPr><w:t xml:space="preserve">${x(title)}</w:t></w:r></w:p>`;
+  return (pageBreak ? para('', { pageBreak: true, after: 0 }) : '') + top + titleP + (sub ? para(run(sub, { sz: 22 }), { jc: 'center', after: 120 }) : '');
+}
+function officialSignDocx(names: string[], usable: number) {
+  const w = Math.floor(usable / names.length);
+  return (
+    para(run(' ', { sz: 10 }), { after: 300 }) +
+    `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${usable}" w:type="dxa"/>${NO_BORDERS}<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${names.map(() => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>` +
+    names.map(n => plainCell([run(n, { b: true, sz: 22 }), run(' ', { sz: 22 }), run('الاسم والتوقيع: ....................', { sz: 18 })], w, 'center')).join('') +
+    `</w:tr></w:tbl>`
+  );
+}
+
 const NUM: FieldKey[] = ['idNumber', 'phone', 'dob'];
 const label = (k: FieldKey) => FIELDS.find(f => f.key === k)!.label.replace('المشمولون بالرعاية الاجتماعية', 'الرعاية الاجتماعية');
 const today = () => {
@@ -187,35 +215,29 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
       const f = fitCell('name', studentName(r, o0.fourPart));
       return f.size < m.size ? f : m;
     }, { size: sz, wrap: false });
-  const NAVY = '0F3B57', GOLD = 'C9A24A', ZEBRA = 'F3F6FA', LIGHT = 'EEF3F8';
-  const border = `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="single" w:sz="4" w:space="0" w:color="CBD6E2"/>`).join('')}</w:tblBorders>`;
+  // (v8.50) تصميم رسمي: أبيض وأسود، رأس رمادي
+  const GRAY = 'D9D9D9';
+  const border = OFFICIAL_BORDERS;
   const body = groups
     .map((g, gi) => {
       const boys = g.rows.filter(r => r.gender === 'm').length;
       const girls = g.rows.filter(r => r.gender === 'f').length;
-      const head =
-        para(run('كشف بيانات الطلاب', { b: true, sz: 30, color: 'FFFFFF' }), { jc: 'center', shd: NAVY, after: 0, pageBreak: gi > 0 }) +
-        para(run(school || 'المدرسة', { b: true, sz: 24, color: 'E9C97A' }), { jc: 'center', shd: NAVY, after: 0 }) +
-        para(run(' ', { sz: 6 }), { shd: GOLD, after: 80 }) +
-        para(run([g.stage, g.room ? 'الشعبة ' + g.room : 'بدون شعبة'].join(' — '), { b: true, sz: 24, color: NAVY }), { jc: 'center', shd: LIGHT, after: 40 }) +
-        para(
-          run(
-            [`عدد الطلاب: ${g.rows.length}`, boys ? `الذكور: ${boys}` : '', girls ? `الإناث: ${girls}` : '', `تاريخ الكشف: ${today()}`, 'المصدر: EMIS']
-              .filter(Boolean)
-              .join('   |   '),
-            { sz: 18, color: '3A4B5A' },
-          ),
-          { jc: 'center', shd: LIGHT, after: 120 },
-        );
+      const head = officialHeadDocx(
+        school,
+        `قائمة بأسماء طلبة ${g.stage}${g.room ? ` / الشعبة (${g.room})` : ''}`,
+        [`العدد الكلي: ${g.rows.length}`, boys ? `الذكور: ${boys}` : '', girls ? `الإناث: ${girls}` : ''].filter(Boolean).join('     '),
+        usable,
+        gi > 0,
+      );
       const hdr =
         `<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>` +
-        ['ت', 'اسم الطالب', ...o.fields.map(label)].map((h, i) => cell(run(h, { b: true, sz: Math.max(14, Math.round(sz * 0.85)), color: 'FFFFFF' }), widths[order[i]], { fill: NAVY, jc: 'center' })).join('') +
+        ['ت', 'اسم الطالب', ...o.fields.map(label)].map((h, i) => cell(run(h, { b: true, sz: Math.max(14, Math.round(sz * 0.85)) }), widths[order[i]], { fill: GRAY, jc: 'center' })).join('') +
         `</w:tr>`;
       const rows = g.rows
         .map((r, i) => {
-          const fill = i % 2 ? ZEBRA : undefined;
+          const fill = undefined;
           const cells = [
-            cell(run(String(i + 1), { sz, color: '6A7886' }), widths.n, { fill, nowrap: true, jc: 'center' }),
+            cell(run(String(i + 1), { sz }), widths.n, { fill, nowrap: true, jc: 'center' }),
             // كل خلية في سطر واحد: يصغر الخط بقدر الحاجة فقط (لا ينزل حرف ولا رقم)
             (() => {
               const nm = studentName(r, o.fourPart);
@@ -232,20 +254,17 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
         })
         .join('');
       const table = `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${usable}" w:type="dxa"/>${border}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${order.map(k => `<w:gridCol w:w="${widths[k]}"/>`).join('')}</w:tblGrid>${hdr}${rows}</w:tbl>`;
-      // خانات التوقيع
-      const sw = Math.floor(usable / 4);
-      const sign =
-        para(run(' ', { sz: 10 }), { after: 200 }) +
-        `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${usable}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${[0, 1, 2, 3].map(() => `<w:gridCol w:w="${sw}"/>`).join('')}</w:tblGrid><w:tr><w:trPr><w:trHeight w:val="900"/></w:trPr>` +
-        ['المعلم المسؤول', 'معاون المدير', 'مدير المدرسة', 'الختم']
-          .map(t => cell(run('.....................', { sz: 18, color: 'B9C6D3' }) + run('  ' + t, { b: true, sz: 18, color: t === 'الختم' ? 'A07A20' : '5A6B7A' }), sw, { jc: 'center' }))
-          .join('') +
-        `</w:tr></w:tbl>`;
+      const sign = officialSignDocx(['المعلم المسؤول', 'معاون المدير', 'مدير المدرسة'], usable);
       return head + table + sign;
     })
     .join('');
   const sect = `<w:sectPr><w:pgSz w:w="${pageW}" w:h="${pageH}"${o.landscape ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${margin}" w:right="${margin}" w:bottom="${margin}" w:left="${margin}" w:header="300" w:footer="300" w:gutter="0"/><w:bidi/></w:sectPr>`;
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}${sect}</w:body></w:document>`;
+  return packDocx(document);
+}
+
+/** يجمع ملف Word من document.xml */
+function packDocx(document: string): string {
   const files = [
     {
       name: '[Content_Types].xml',
@@ -264,4 +283,25 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
     { name: 'word/settings.xml', data: SETTINGS_XML },
   ];
   return base64(zipStored(files));
+}
+
+/** (v8.50) إحصاء المدرسة (Word) بالتصميم الرسمي */
+export function statsDocxBase64(headers: string[], rows: string[][], school: string): string {
+  const margin = 567;
+  const pageW = 16838, pageH = 11906; // أفقي: 9 أعمدة
+  const usable = pageW - margin * 2;
+  const w0 = [2600, 1500];
+  const rest = Math.floor((usable - w0[0] - w0[1]) / (headers.length - 2));
+  const widths = headers.map((_, i) => (i < 2 ? w0[i] : rest));
+  const hdr = `<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>${headers.map((h, i) => cell(run(h, { b: true, sz: 22 }), widths[i], { fill: 'D9D9D9', jc: 'center' })).join('')}</w:tr>`;
+  const body = rows
+    .map((r, ri) => {
+      const last = ri === rows.length - 1;
+      return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((v, i) => cell(run(v, { sz: 22, b: last || i === 0 }), widths[i], { fill: last ? 'EFEFEF' : undefined, jc: 'center', nowrap: true })).join('')}</w:tr>`;
+    })
+    .join('');
+  const table = `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${usable}" w:type="dxa"/>${OFFICIAL_BORDERS}<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${hdr}${body}</w:tbl>`;
+  const content = officialHeadDocx(school, 'إحصائية أعداد الطلبة حسب الصف والشعبة', '', usable, false) + table + officialSignDocx(['معاون المدير', 'مدير المدرسة'], usable);
+  const sect = `<w:sectPr><w:pgSz w:w="${pageW}" w:h="${pageH}" w:orient="landscape"/><w:pgMar w:top="${margin}" w:right="${margin}" w:bottom="${margin}" w:left="${margin}" w:header="300" w:footer="300" w:gutter="0"/><w:bidi/></w:sectPr>`;
+  return packDocx(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${content}${sect}</w:body></w:document>`);
 }

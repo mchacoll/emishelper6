@@ -14,7 +14,8 @@ import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react
 
 import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/AuditScreen';
 import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/PlaceFixScreen';
-import { rosterDocxBase64 } from './src/docx';
+import { rosterDocxBase64, statsDocxBase64 } from './src/docx';
+import { statsHtml } from './src/official';
 import { form6DocxBase64, sixthGrade } from './src/form6';
 import { gradeSheetDocxBase64, type SheetKind, sheetGrades } from './src/gradesheets';
 import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
@@ -1447,12 +1448,23 @@ function Main() {
     }
     setStats(x => ({ ...x, ...(r.school ? { school: r.school } : {}), [r.source]: { ...r, running: !!r.running } }));
   };
-  const exportStats = async (rows: StatRow[]) => {
+  const exportStats = async (rows: StatRow[], kind: 'word' | 'pdf') => {
     try {
+      // (v8.50) تصميم رسمي: Word أو PDF
       const { headers, rows: data } = statsToRows(rows);
-      const uri = (FileSystem.cacheDirectory || '') + 'school-stats.xlsx';
-      await FileSystem.writeAsStringAsync(uri, toXlsxBase64(headers, data, 'الإحصاء'), { encoding: FileSystem.EncodingType.Base64 });
-      await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', dialogTitle: 'إحصاء المدرسة' });
+      const school = stats.school || roster.school || '';
+      if (kind === 'word') {
+        const uri = (FileSystem.cacheDirectory || '') + 'إحصاء المدرسة.docx';
+        await FileSystem.writeAsStringAsync(uri, statsDocxBase64(headers, data, school), { encoding: FileSystem.EncodingType.Base64 });
+        await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: 'إحصاء المدرسة' });
+      } else {
+        const f = await loadFontsB64();
+        const { uri } = await Print.printToFileAsync({ html: statsHtml(headers, data, school, f.r, f.b), width: 842, height: 595 });
+        const dest = (FileSystem.cacheDirectory || '') + 'إحصاء المدرسة.pdf';
+        await FileSystem.deleteAsync(dest, { idempotent: true });
+        await FileSystem.moveAsync({ from: uri, to: dest });
+        await Sharing.shareAsync(dest, { mimeType: 'application/pdf', dialogTitle: 'إحصاء المدرسة' });
+      }
     } catch (e) {
       Alert.alert('تعذّر التصدير', (e as Error)?.message || '');
     }

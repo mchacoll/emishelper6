@@ -72,7 +72,7 @@ export const statsToRows = (rows: StatRow[]) => {
   };
 };
 
-export function StatsScreen(props: { state: StatsState; onClose: () => void; onRefresh: () => void; onExport: (rows: StatRow[]) => void }) {
+export function StatsScreen(props: { state: StatsState; onClose: () => void; onRefresh: () => void; onExport: (rows: StatRow[], kind: 'word' | 'pdf') => void }) {
   const s = props.state;
   const rows = mergeStats(s);
   const busy = s.site.running || s.emis.running;
@@ -150,7 +150,10 @@ export function StatsScreen(props: { state: StatsState; onClose: () => void; onR
           </ScrollView>
           {rows.length && !busy ? (
             <View style={styles.footer}>
-              <Button kind="gold" icon="microsoft-excel" label="تصدير إلى Excel" onPress={() => props.onExport(rows)} />
+              <View style={{ flexDirection: ROW, gap: 8 }}>
+                <Button kind="primary" icon="microsoft-word" label="Word" onPress={() => props.onExport(rows, 'word')} style={{ flex: 1 }} />
+                <Button kind="soft" icon="file-pdf-box" label="PDF" onPress={() => props.onExport(rows, 'pdf')} style={{ flex: 1 }} />
+              </View>
             </View>
           ) : null}
         </View>

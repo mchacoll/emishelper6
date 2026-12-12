@@ -1,5 +1,7 @@
 import * as XLSX from 'xlsx';
 
+import { OFFICIAL_CSS, officialHeadHtml, officialSignHtml } from './official';
+
 /** طالب في الكشوفات (من EMIS) */
 export type RosterRow = {
   id: number;
@@ -272,25 +274,14 @@ export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, f
   const nameLen = Math.max(1, ...groups.flatMap(g => g.rows).map(r => [...studentName(r, o.fourPart)].length));
   const nameSize = Math.max(6, Math.min(fs, Math.floor(((widths.name - 16) / (nameLen * 0.57)) * 2) / 2));
   const tdName = (v: string) => (v ? `<td class="nm" style="font-size:${nameSize}px">${esc(v)}</td>` : `<td class="nm"><i>—</i></td>`);
-  const pill = (label: string, value: string | number, gold = false) => `<div class="pill${gold ? ' gold' : ''}"><span>${esc(label)}</span><b>${esc(String(value))}</b></div>`;
   const sections = groups
     .map(g => {
       const boys = g.rows.filter(r => r.gender === 'm').length;
       const girls = g.rows.filter(r => r.gender === 'f').length;
+      // (v8.50) تصميم رسمي
       return `
 <section>
-  <header>
-    <div class="band">
-      <div class="brand">
-        <div class="doc">كشف بيانات الطلاب</div>
-        <div class="school">${esc(school || 'المدرسة')}</div>
-      </div>
-      <div class="cls">${esc(g.stage)}<small>${esc(g.room ? 'الشعبة ' + g.room : 'بدون شعبة')}</small></div>
-    </div>
-    <div class="pills">
-      ${pill('عدد الطلاب', g.rows.length, true)}${boys ? pill('الذكور', boys) : ''}${girls ? pill('الإناث', girls) : ''}${pill('تاريخ الكشف', today())}${pill('المصدر', 'EMIS')}
-    </div>
-  </header>
+  ${officialHeadHtml(school, `قائمة بأسماء طلبة ${g.stage}${g.room ? ` / الشعبة (${g.room})` : ''}`, [`العدد الكلي: ${g.rows.length}`, boys ? `الذكور: ${boys}` : '', girls ? `الإناث: ${girls}` : ''].filter(Boolean).join('     '))}
   <table style="font-size:${fs}px">
     <colgroup>${cols}</colgroup>
     <thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
@@ -298,19 +289,14 @@ export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, f
       ${g.rows
         .map(
           (r, i) =>
-            `<tr><td class="idx"><span>${i + 1}</span></td>${tdName(studentName(r, o.fourPart))}${o.fields
+            `<tr><td class="idx">${i + 1}</td>${tdName(studentName(r, o.fourPart))}${o.fields
               .map(k => tdFit(cls(k), String(r[k] ?? ''), widths[k], false, wrapAddress && k === 'address'))
               .join('')}</tr>`,
         )
         .join('')}
     </tbody>
   </table>
-  <div class="sign">
-    <div><span>المعلم المسؤول</span></div>
-    <div><span>معاون المدير</span></div>
-    <div><span>مدير المدرسة</span></div>
-    <div class="stamp"><span>الختم</span></div>
-  </div>
+  ${officialSignHtml(['المعلم المسؤول', 'معاون المدير', 'مدير المدرسة'])}
 </section>`;
     })
     .join('');
@@ -322,39 +308,14 @@ export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, f
 @page { size: A4 ${o.landscape ? 'landscape' : 'portrait'}; margin: 10mm 10mm 12mm 10mm; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font-family: 'Tajawal', 'Noto Naskh Arabic', sans-serif; color: #12202B; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: 'Tajawal', 'Noto Naskh Arabic', sans-serif; }
 section { page-break-after: always; }
 section:last-child { page-break-after: auto; }
-header { margin-bottom: 8px; }
-.band { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px;
-  background: linear-gradient(135deg, #0A2335 0%, #0F3B57 60%, #17506F 100%); color: #fff; border-radius: 12px; border-bottom: 4px solid #C9A24A; }
-.brand .doc { font-size: 11px; letter-spacing: .5px; color: #E9C97A; font-weight: 700; }
-.brand .school { font-size: 20px; font-weight: 800; line-height: 1.3; }
-.cls { text-align: center; background: rgba(255,255,255,.1); border: 1px solid rgba(233,201,122,.55); border-radius: 10px; padding: 6px 14px; font-size: 15px; font-weight: 700; white-space: nowrap; }
-.cls small { display: block; font-size: 13px; font-weight: 700; color: #E9C97A; margin-top: 1px; }
-.pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
-.pill { display: flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #EEF3F8; border: 1px solid #D9E2EC; font-size: 10.5px; color: #3A4B5A; }
-.pill b { color: #0F3B57; font-size: 11.5px; }
-.pill.gold { background: #FBF3E2; border-color: #E9D3A0; }
-.pill.gold b { color: #8A6413; }
-table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; border: 1px solid #CBD6E2; border-radius: 10px; overflow: hidden; }
-thead { display: table-header-group; }
-th { background: #0F3B57; color: #fff; font-weight: 700; padding: 6px 4px; border-bottom: 3px solid #C9A24A; line-height: 1.3; font-size: .95em; }
-th + th, td + td { border-right: 1px solid #E1E8EF; }
-td { padding: 5px 6px; border-top: 1px solid #E6ECF2; vertical-align: middle; white-space: nowrap; overflow: hidden; }
-tr { page-break-inside: avoid; }
-tbody tr:nth-child(even) td { background: #F5F8FB; }
-td.idx { text-align: center; padding: 3px; }
-td.idx span { display: inline-block; min-width: 1.9em; padding: 1px 4px; border-radius: 999px; background: #EAF0F6; color: #0F3B57; font-weight: 700; font-size: .9em; }
+${OFFICIAL_CSS}
+td.idx { text-align: center; }
 td.nm { font-weight: 700; text-align: center; vertical-align: middle; }
-td.num { text-align: center; white-space: nowrap; direction: ltr; unicode-bidi: plaintext; font-variant-numeric: tabular-nums; letter-spacing: .2px; }
+td.num { text-align: center; white-space: nowrap; direction: ltr; unicode-bidi: plaintext; font-variant-numeric: tabular-nums; }
 td.ctr { text-align: center; white-space: nowrap; }
-td.tx { color: #2A3A47; }
-td i { color: #B4C0CC; font-style: normal; }
-.sign { display: flex; gap: 10px; margin-top: 14px; page-break-inside: avoid; }
-.sign div { flex: 1; height: 58px; border: 1px dashed #B9C6D3; border-radius: 10px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; }
-.sign span { font-size: 10.5px; color: #5A6B7A; font-weight: 700; border-top: 1px solid #C9D4DE; padding-top: 3px; min-width: 70%; text-align: center; }
-.sign .stamp { flex: .7; border-radius: 50%; border-color: #E0C47D; }
-.sign .stamp span { border: 0; color: #A07A20; }
+td i { font-style: normal; }
 </style></head><body>${sections}</body></html>`;
 }
