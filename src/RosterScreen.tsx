@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { agoText, buildGroups, FIELDS, type FieldKey, gradesOf, type RosterOptions, type RosterRow, type Scope } from './roster';
+import { NameModePicker } from './NameModePicker';
+import { agoText, buildGroups, FIELDS, type FieldKey, gradesOf, type NameMode, type RosterOptions, type RosterRow, type Scope } from './roster';
 import { colors, radius, ROW, themed } from './theme';
 import { Button, Card, Icon, IconButton, type IconName, SyncButton, T } from './ui';
 
@@ -13,6 +14,8 @@ export function RosterScreen(props: {
   busy: '' | 'excel' | 'pdf' | 'word' | 'form6';
   onClose: () => void;
   onReload: () => void;
+  nameMode: NameMode;
+  onNameMode: (m: NameMode) => void;
   onStop: () => void;
   onExport: (kind: 'excel' | 'pdf' | 'word', o: RosterOptions) => void;
   onForm6: () => void;
@@ -24,7 +27,6 @@ export function RosterScreen(props: {
   const [gk, setGk] = useState('');
   const [rk, setRk] = useState('');
   const [fields, setFields] = useState<FieldKey[]>(['idNumber', 'phone', 'dob', 'address']);
-  const [fourPart, setFourPart] = useState(true);
   const [landscape, setLandscape] = useState(false);
 
   useEffect(() => {
@@ -34,7 +36,7 @@ export function RosterScreen(props: {
     }
   }, [grades, gk]);
   const rooms = grades.find(g => g.gk === gk)?.rooms || [];
-  const opts: RosterOptions = { scope, gk, rk, fields, fourPart, landscape };
+  const opts: RosterOptions = { scope, gk, rk, fields, nameMode: props.nameMode, landscape };
   const groups = useMemo(() => (rows.length ? buildGroups(rows, opts) : []), [rows, scope, gk, rk]); // eslint-disable-line react-hooks/exhaustive-deps
   const count = groups.reduce((a, g) => a + g.rows.length, 0);
   const toggle = (k: FieldKey) => setFields(f => (f.includes(k) ? f.filter(x => x !== k) : FIELDS.map(x => x.key).filter(x => x === k || f.includes(x))));
@@ -162,12 +164,8 @@ export function RosterScreen(props: {
                     </Pressable>
                   );
                 })}
-                <View style={[styles.check, { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 }]}>
-                  <View style={{ flex: 1 }}>
-                    <T bold style={{ fontSize: 14 }}>الاسم الرباعي واللقب</T>
-                    <T style={{ fontSize: 11, color: colors.muted }}>عند الإيقاف: الاسم الثلاثي واللقب</T>
-                  </View>
-                  <Switch value={fourPart} onValueChange={setFourPart} trackColor={{ true: colors.navySoft, false: colors.track }} thumbColor={fourPart ? colors.gold : '#fff'} />
+                <View style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 }}>
+                  <NameModePicker value={props.nameMode} onChange={props.onNameMode} />
                 </View>
               </Card>
 

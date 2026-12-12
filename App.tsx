@@ -270,6 +270,9 @@ function Main() {
     setSettings(next);
     AsyncStorage.setItem(K_SETTINGS, JSON.stringify(next)).catch(() => {});
   }, []);
+  // (v8.52) شكل اسم الطالب في كل الاستمارات والكشوف (يُحفظ فوراً)
+  const nameMode = settings.nameMode || '4';
+  const setNameMode = (m: '3' | '4' | '4s') => saveSettings({ ...settingsRef.current, nameMode: m });
 
   const addOp = (o: Op) => {
     opsRef.current = [...opsRef.current, o].slice(-3000);
@@ -1109,7 +1112,7 @@ function Main() {
     try {
       const fname = (sp.kind === '56' ? 'قائمة درجات شهرية - ' : 'سجل درجات - ') + title.replace(/[\\/:*?"<>|]+/g, ' ');
       const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
-      await FileSystem.writeAsStringAsync(uri, gradeSheetDocxBase64(sp.kind, sel, schoolShort(roster.school || ''), title), { encoding: FileSystem.EncodingType.Base64 });
+      await FileSystem.writeAsStringAsync(uri, gradeSheetDocxBase64(sp.kind, sel, schoolShort(roster.school || ''), title, settingsRef.current.nameMode || '4'), { encoding: FileSystem.EncodingType.Base64 });
       setSheetPick(null);
       await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: fname });
     } catch (e) {
@@ -1225,7 +1228,7 @@ function Main() {
     setTimeout(async () => {
       try {
         const school = q.variant === 'azadi' ? 'متوسطة ئازادي للبنين' : roster.school || '';
-        const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, r => [r.stage, r.room].filter(Boolean).join(' / '), q.style);
+        const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, r => [r.stage, r.room].filter(Boolean).join(' / '), q.style, settingsRef.current.nameMode || '4');
         const fname = ('سجل الدرجات - ' + title).replace(/[\\/:*?"<>|]+/g, ' ');
         const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
         await FileSystem.writeAsStringAsync(uri, b64, { encoding: FileSystem.EncodingType.Base64 });
@@ -1287,7 +1290,7 @@ function Main() {
     setRosterBusy('form6');
     try {
       const uri = (FileSystem.cacheDirectory || '') + 'قائمة السادس الابتدائي - الامتحانات العامة.docx';
-      await FileSystem.writeAsStringAsync(uri, form6DocxBase64(rows, roster.school || ''), { encoding: FileSystem.EncodingType.Base64 });
+      await FileSystem.writeAsStringAsync(uri, form6DocxBase64(rows, roster.school || '', settingsRef.current.nameMode || '4'), { encoding: FileSystem.EncodingType.Base64 });
       await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: 'استمارة السادس الابتدائي' });
     } catch (e) {
       Alert.alert('تعذّر إنشاء الاستمارة', (e as Error)?.message || '');
@@ -1807,6 +1810,8 @@ function Main() {
           <View style={[styles.stacked, { zIndex: 21, elevation: 21, backgroundColor: colors.bg }]}>
       <SettingsScreen
         inline
+        nameMode={nameMode}
+        onNameMode={setNameMode}
         pendingUpdate={pendingUpdate ? pendingUpdate.version : ''}
         onOpenUpdate={() => pendingUpdate && setUpdate(pendingUpdate)}
         visible={showSettings}
@@ -1815,7 +1820,7 @@ function Main() {
         onClose={() => setShowSettings(false)}
         onSave={s => {
           // المظهر ووضع المالك يُحفظان فوراً عند تغييرهما، فلا تُرجعهما نسخة الإعدادات المفتوحة
-          saveSettings({ ...s, theme: settingsRef.current.theme, owner: settingsRef.current.owner });
+          saveSettings({ ...s, theme: settingsRef.current.theme, owner: settingsRef.current.owner, nameMode: settingsRef.current.nameMode });
           setShowSettings(false);
           toast('تم حفظ الإعدادات');
         }}
@@ -2008,6 +2013,8 @@ function Main() {
       />
       <RosterScreen
         state={roster}
+        nameMode={nameMode}
+        onNameMode={setNameMode}
         busy={rosterBusy}
         onClose={() => {
           if (roster.running) emisRef.current?.injectJavaScript('window.__emisRosterStop=true;true;');
@@ -2021,6 +2028,8 @@ function Main() {
       />
       <QeedScreen
         state={qeed}
+        nameMode={nameMode}
+        onNameMode={setNameMode}
         onClose={() => !qeed.busy && setQeed(q => ({ ...q, visible: false }))}
         onImport={importQeed}
         onClear={clearQeed}
@@ -2037,6 +2046,8 @@ function Main() {
         options={sheetPick?.options || []}
         busy={sheetBusy}
         onPick={pickSheet}
+        nameMode={nameMode}
+        onNameMode={setNameMode}
         onClose={() => !sheetBusy && setSheetPick(null)}
       />
       <UpdateModal manifest={update} onClose={() => setUpdate(null)} />

@@ -4,6 +4,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { normalizedSchools, normUrl, type SchoolRule, type Settings } from './settings';
 import { CHANGELOG } from './changelog';
+import { NameModePicker } from './NameModePicker';
+import type { NameMode } from './roster';
 import { colors, fonts, radius, ROW, themed } from './theme';
 import { Button, Card, Icon, IconButton, SectionTitle, SettingRow, T } from './ui';
 
@@ -40,6 +42,8 @@ export function SettingsScreen(props: {
   versionText: string;
   inline?: boolean; // (v8.51) صفحة داخل التطبيق فوق الشريط السفلي
   pendingUpdate?: string;
+  nameMode: NameMode;
+  onNameMode: (m: NameMode) => void;
   onOpenUpdate?: () => void;
 }) {
   const [d, setD] = useState(props.settings);
@@ -84,6 +88,11 @@ export function SettingsScreen(props: {
               </View>
             </Pressable>
           ) : null}
+          <SectionTitle>الاستمارات والكشوف</SectionTitle>
+          <Card style={{ padding: 12 }}>
+            <NameModePicker value={props.nameMode} onChange={props.onNameMode} />
+          </Card>
+
           <SectionTitle>طريقة العمل</SectionTitle>
           <Card>
             <SettingRow

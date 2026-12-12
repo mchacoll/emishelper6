@@ -3,7 +3,8 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Vi
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { QEED_COLORS, type QeedEntry, type QeedStyle, type QeedVariant } from './qeed';
-import { gradesOf, type RosterRow } from './roster';
+import { NameModePicker } from './NameModePicker';
+import { gradesOf, type NameMode, type RosterRow } from './roster';
 import { colors, radius, ROW, themed } from './theme';
 import { Button, Card, Icon, IconButton, SectionTitle, T } from './ui';
 
@@ -27,6 +28,8 @@ export function QeedScreen(props: {
   onMake: (gk: string, rk: string | null) => void;
   onShareReport: () => void;
   onStyle: (s: QeedStyle) => void;
+  nameMode: NameMode;
+  onNameMode: (m: NameMode) => void;
 }) {
   const s = props.state;
   const rows = s.rows.filter(r => !r.failed);
@@ -68,6 +71,7 @@ export function QeedScreen(props: {
 
           <SectionTitle>شكل الكتابة</SectionTitle>
           <Card style={{ padding: 12, gap: 10 }}>
+            <NameModePicker value={props.nameMode} onChange={props.onNameMode} />
             <T style={{ fontSize: 12, color: colors.muted }}>لون الاسم والمواليد والصف ورقم القيد ورقم الصفحة:</T>
             <View style={styles.chips}>
               {QEED_COLORS.map(c => {

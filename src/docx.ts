@@ -165,7 +165,7 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
   const FLEX = ['name', 'mother', 'address', 'living'];
   // twips لكل حرف × حجم الخط (نصف نقطة) — تقدير متحفّظ (أعرض من Arial) حتى لا يلتف النص في أي برنامج
   const per = (k: string) => (k === 'n' || NUM.includes(k as FieldKey) ? 6.0 : k === 'name' ? 6.8 : 6.5);
-  const textOf = (k: string, r: RosterRow, i: number) => (k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o0.fourPart) : String(r[k as FieldKey] ?? ''));
+  const textOf = (k: string, r: RosterRow, i: number) => (k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o0.nameMode) : String(r[k as FieldKey] ?? ''));
   const p90 = (arr: number[]) => {
     const a = [...arr].sort((x2, y) => x2 - y);
     return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * 0.9))] : 3;
@@ -212,7 +212,7 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
   const nameFit = groups
     .flatMap(g => g.rows)
     .reduce((m, r) => {
-      const f = fitCell('name', studentName(r, o0.fourPart));
+      const f = fitCell('name', studentName(r, o0.nameMode));
       return f.size < m.size ? f : m;
     }, { size: sz, wrap: false });
   // (v8.50) تصميم رسمي: أبيض وأسود، رأس رمادي
@@ -240,7 +240,7 @@ export function rosterDocxBase64(groups: Group[], o0: RosterOptions, school: str
             cell(run(String(i + 1), { sz }), widths.n, { fill, nowrap: true, jc: 'center' }),
             // كل خلية في سطر واحد: يصغر الخط بقدر الحاجة فقط (لا ينزل حرف ولا رقم)
             (() => {
-              const nm = studentName(r, o.fourPart);
+              const nm = studentName(r, o.nameMode);
               return cell(run(nm, { b: true, sz: nameFit.size }), widths.name, { fill, nowrap: !nameFit.wrap, jc: 'center' });
             })(),
             ...o.fields.map(k => {

@@ -4,7 +4,7 @@
    الملف الأصلي نفسه؛ يُكتب اسم المدرسة والصف والشعبة وأسماء التلاميذ الثلاثية (أبجدياً)، والدرجات تبقى فارغة */
 import { base64, x, zipStored } from './docx';
 import { SHEET_14, SHEET_56, type SheetTpl } from './gradesheets.generated';
-import { arCompare, type RosterRow } from './roster';
+import { arCompare, type NameMode, type RosterRow, studentName } from './roster';
 
 export type SheetKind = '56' | '14';
 const NAME_W: Record<SheetKind, number> = { '56': 2462, '14': 2268 };
@@ -20,11 +20,11 @@ const nameRun = (t: string, sz: number) =>
     ? `<w:r><w:rPr><w:rFonts w:asciiTheme="majorBidi" w:hAnsiTheme="majorBidi" w:cstheme="majorBidi" w:hint="cs" /><w:b /><w:bCs /><w:sz w:val="${sz}" /><w:szCs w:val="${sz}" /><w:rtl /><w:lang w:bidi="ar-IQ" /></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`
     : '';
 
-export function gradeSheetDocxBase64(kind: SheetKind, rows: RosterRow[], school: string, classTitle: string): string {
+export function gradeSheetDocxBase64(kind: SheetKind, rows: RosterRow[], school: string, classTitle: string, mode: NameMode = '3'): string {
   const tpl: SheetTpl = kind === '56' ? SHEET_56 : SHEET_14;
   const names = rows
     .filter(r => !r.failed)
-    .map(r => [r.name, r.father, r.gf].filter(Boolean).join(' ') || r.full || '') // الاسم الثلاثي كما في الاستمارة
+    .map(r => studentName(r, mode)) // (v8.52) حسب اختيار المستخدم
     .sort((a, b) => arCompare(a, b));
   const extra = Math.max(0, names.length - tpl.capacity);
   const sz = names.reduce((m, n) => Math.min(m, fit(n, NAME_W[kind], BASE[kind])), BASE[kind]);

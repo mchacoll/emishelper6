@@ -2,7 +2,7 @@
    تُملأ في الملف الرسمي نفسه من بيانات EMIS؛ وما ليس في EMIS يبقى فارغاً */
 import { base64, x, zipStored } from './docx';
 import { FORM6_PARTS, FORM6_ROW } from './form6.generated';
-import { arCompare, type RosterRow } from './roster';
+import { arCompare, type RosterRow, type NameMode, studentName } from './roster';
 
 const MIN_ROWS = 25; // عدد أسطر الاستمارة الأصلية
 // عرض أعمدة جدول الطلاب في الاستمارة (twips): ت، الاسم، الجنس، الديانة، الجنسية، التولد، اسم الأم، مسقط الرأس، الانتساب
@@ -38,9 +38,9 @@ const nationality = (t?: string) => {
 /** طلاب السادس الابتدائي من نسخة EMIS */
 export const sixthGrade = (rows: RosterRow[]) => rows.filter(r => !r.failed && r.gk === '6');
 
-export function form6DocxBase64(rows: RosterRow[], school: string): string {
+export function form6DocxBase64(rows: RosterRow[], school: string, mode: NameMode = '4'): string {
   const list = sixthGrade(rows)
-    .map(r => ({ r, name: [r.name, r.father, r.gf, r.ggf].filter(Boolean).join(' ') || r.full || '' }))
+    .map(r => ({ r, name: studentName(r, mode) }))
     .sort((a, b) => arCompare(a.name, b.name) || a.r.id - b.r.id);
   const boys = list.filter(v => v.r.gender === 'm').length;
   const girls = list.filter(v => v.r.gender === 'f').length;

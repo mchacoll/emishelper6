@@ -7,7 +7,7 @@ import * as XLSX from 'xlsx';
 
 import { base64, utf8, x } from './docx';
 import { QEED_LOGO_B64, QEED_LOGO_NAME, QEED_LOGO_REL, QEED_PAGE, QEED_PARTS } from './qeed.generated';
-import { arCompare, arKey, type RosterRow } from './roster';
+import { arCompare, arKey, type NameMode, type RosterRow, studentName } from './roster';
 
 export type QeedEntry = { name: string; qeed: string; room: string };
 export type QeedVariant = 'azadi' | 'generic';
@@ -207,6 +207,7 @@ export function qeedDocxBase64(
   school: string,
   classOf: (r: RosterRow) => string,
   style: QeedStyle = { color: '000000', bold: true },
+  mode: NameMode = '4',
 ): string {
   const pages: string[] = [];
   const B = style.bold ? '<w:b/><w:bCs/>' : '<w:b w:val="false"/><w:bCs w:val="false"/>';
@@ -216,7 +217,7 @@ export function qeedDocxBase64(
     const m = rep.matches.get(r.id);
     let p = QEED_PAGE.replace('{{SCHOOL}}', x(school || (variant === 'azadi' ? 'متوسطة ئازادي للبنين' : '')))
       .replace('{{PAGE}}', String(i + 1))
-      .replace('{{NAME}}', x(emis4(r)))
+      .replace('{{NAME}}', x(studentName(r, mode)))
       .replace('{{DOB}}', x(dobText(r.dob)))
       .replace('{{CLASS}}', x(classOf(r)))
       .replace('{{QEED}}', x(m?.entry?.qeed || ''))

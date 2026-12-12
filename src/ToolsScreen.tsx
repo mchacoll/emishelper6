@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { NameModePicker } from './NameModePicker';
+import type { NameMode } from './roster';
 import { colors, fonts, radius, ROW, themed } from './theme';
 import { Icon, IconButton, type IconName, SectionTitle, T } from './ui';
 
@@ -142,12 +144,15 @@ export function SheetPicker(props: {
   busy: boolean;
   onPick: (key: string) => void;
   onClose: () => void;
+  nameMode: NameMode;
+  onNameMode: (m: NameMode) => void;
 }) {
   return (
     <Modal visible={props.visible} transparent animationType="fade" onRequestClose={props.onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <T bold style={{ fontSize: 16 }}>{props.title}</T>
+          <NameModePicker value={props.nameMode} onChange={props.onNameMode} note={false} />
           <T style={{ fontSize: 12, color: colors.muted }}>اختر الصف والشعبة (من EMIS):</T>
           <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ gap: 6 }}>
             {props.options.length ? (

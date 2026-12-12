@@ -53,7 +53,15 @@ export function agoText(t?: number) {
   const h = Math.round(m / 60);
   return h < 24 ? `قبل ${h} ساعة` : `قبل ${Math.round(h / 24)} يوم`;
 }
-export type RosterOptions = { scope: Scope; gk: string; rk: string; fields: FieldKey[]; fourPart: boolean; landscape: boolean };
+export type RosterOptions = { scope: Scope; gk: string; rk: string; fields: FieldKey[]; nameMode: NameMode; landscape: boolean };
+
+/** (v8.52) شكل اسم الطالب في كل الاستمارات والكشوف */
+export type NameMode = '3' | '4' | '4s';
+export const NAME_MODES: { k: NameMode; label: string }[] = [
+  { k: '3', label: 'ثلاثي' },
+  { k: '4', label: 'رباعي' },
+  { k: '4s', label: 'رباعي مع اللقب' },
+];
 export type Group = { stage: string; room: string; rows: RosterRow[] };
 
 const digits = (v?: string) =>
@@ -114,10 +122,12 @@ const ordOf = (gk: string) => {
   return m ? (m[2] ? 100 : 0) + Number(m[1]) : 999;
 };
 
-export const studentName = (r: RosterRow, fourPart: boolean) => {
+/** ثلاثي وبدون لقب / رباعي وبدون لقب / رباعي مع اللقب (true = رباعي ، false = ثلاثي) */
+export const studentName = (r: RosterRow, mode: NameMode | boolean) => {
+  const m: NameMode = mode === true ? '4' : mode === false ? '3' : mode;
   if (!r.name) return r.full || '';
-  const parts = fourPart ? [r.name, r.father, r.gf, r.ggf] : [r.name, r.father, r.gf];
-  const sur = r.sur && r.sur !== r.ggf ? r.sur : fourPart ? '' : r.sur || '';
+  const parts = m === '3' ? [r.name, r.father, r.gf] : [r.name, r.father, r.gf, r.ggf];
+  const sur = m === '4s' && r.sur && r.sur !== r.ggf ? r.sur : '';
   return [...parts, sur].filter(Boolean).join(' ');
 };
 
@@ -167,7 +177,7 @@ export function rosterXlsxBase64(groups: Group[], o: RosterOptions, school: stri
   const used = new Set<string>();
   for (const g of groups) {
     const head = ['ت', 'اسم الطالب', ...o.fields.map(fieldLabel)];
-    const body = g.rows.map((r, i) => [i + 1, studentName(r, o.fourPart), ...o.fields.map(k => String(r[k] ?? ''))]);
+    const body = g.rows.map((r, i) => [i + 1, studentName(r, o.nameMode), ...o.fields.map(k => String(r[k] ?? ''))]);
     const aoa: (string | number)[][] = [
       ['كشف بيانات الطلاب' + (school ? ' — ' + school : '')],
       [groupTitle(g)],
@@ -205,7 +215,7 @@ export function needsLandscape(groups: Group[], o: RosterOptions): boolean {
   };
   const per = (k: string) => (k === 'n' || NUMK.includes(k) ? 0.6 : k === 'name' ? 0.57 : 0.55);
   const len = (k: string) => {
-    const l = all.map((r, i) => [...(k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o.fourPart) : String(r[k as FieldKey] ?? ''))].length);
+    const l = all.map((r, i) => [...(k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o.nameMode) : String(r[k as FieldKey] ?? ''))].length);
     return ['name', 'mother', 'address', 'living'].includes(k) ? p90(l) : Math.max(3, ...l);
   };
   const total = order.reduce((a, k) => a + Math.ceil(len(k) * per(k) * 7.5 + 16), 0);
@@ -219,7 +229,7 @@ export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, f
   const all = groups.flatMap(g => g.rows);
   // عرض العمود اللازم ليبقى كل نص في سطر واحد (عرض الحرف ≈ نسبة × حجم الخط)
   const per = (k: string) => (k === 'n' || NUM.includes(k as FieldKey) ? 0.6 : k === 'name' ? 0.57 : 0.55);
-  const textOf = (k: string, r: RosterRow, i: number) => (k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o.fourPart) : String(r[k as FieldKey] ?? ''));
+  const textOf = (k: string, r: RosterRow, i: number) => (k === 'n' ? String(i + 1) : k === 'name' ? studentName(r, o.nameMode) : String(r[k as FieldKey] ?? ''));
   const order = ['n', 'name', ...o.fields];
   // طول المحتوى: الحد الأقصى للأرقام، والطول الغالب (90%) للأسماء والعنوان — الحالات النادرة الأطول تصغر وحدها
   const p90 = (arr: number[]) => {
@@ -271,7 +281,7 @@ export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, f
     return `<td class="${c}" style="font-size:${size}px">${esc(v)}</td>`;
   };
   // كل الأسماء بحجم واحد في الملف كله = أكبر حجم يتسع فيه أطول اسم
-  const nameLen = Math.max(1, ...groups.flatMap(g => g.rows).map(r => [...studentName(r, o.fourPart)].length));
+  const nameLen = Math.max(1, ...groups.flatMap(g => g.rows).map(r => [...studentName(r, o.nameMode)].length));
   const nameSize = Math.max(6, Math.min(fs, Math.floor(((widths.name - 16) / (nameLen * 0.57)) * 2) / 2));
   const tdName = (v: string) => (v ? `<td class="nm" style="font-size:${nameSize}px">${esc(v)}</td>` : `<td class="nm"><i>—</i></td>`);
   const sections = groups
@@ -289,7 +299,7 @@ export function rosterHtml(groups: Group[], o0: RosterOptions, school: string, f
       ${g.rows
         .map(
           (r, i) =>
-            `<tr><td class="idx">${i + 1}</td>${tdName(studentName(r, o.fourPart))}${o.fields
+            `<tr><td class="idx">${i + 1}</td>${tdName(studentName(r, o.nameMode))}${o.fields
               .map(k => tdFit(cls(k), String(r[k] ?? ''), widths[k], false, wrapAddress && k === 'address'))
               .join('')}</tr>`,
         )
