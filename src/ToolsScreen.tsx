@@ -12,6 +12,7 @@ export type ToolKey =
   | 'sheet56'
   | 'sheet14'
   | 'sheetGen'
+  | 'emisRec'
   | 'sheetWj'
   | 'roster'
   | 'stats'
@@ -28,7 +29,7 @@ type ToolDef = { k: ToolKey; icon: IconName; title: string; sub: string; tone: '
 type Group = { title: string; items: ToolDef[] };
 
 /** (v8.51) صفحة «الأدوات»: بطاقات مرتبة في مجموعات، مع بحث */
-export function ToolsScreen(props: { visible: boolean; onClose: () => void; onTool: (k: ToolKey) => void; opsCount: number; inline?: boolean }) {
+export function ToolsScreen(props: { visible: boolean; onClose: () => void; onTool: (k: ToolKey) => void; opsCount: number; inline?: boolean; recOn?: boolean }) {
   const [q, setQ] = useState('');
   const groups: Group[] = [
     {
@@ -64,6 +65,13 @@ export function ToolsScreen(props: { visible: boolean; onClose: () => void; onTo
         { k: 'transfer', icon: 'swap-horizontal', title: 'نقل طالب', sub: 'صف أو شعبة', tone: 'green' },
         { k: 'placeFix', icon: 'map-marker-check', title: 'تصحيح المكان', sub: 'مدارس «حسب الاستمارة»', tone: 'green' },
         { k: 'ops', icon: 'history', title: 'سجل العمليات', sub: `${props.opsCount} عملية`, tone: 'green' },
+        {
+          k: 'emisRec',
+          icon: props.recOn ? 'record-circle' : 'database-search-outline',
+          title: props.recOn ? 'إنهاء السحب ⏺' : 'سحب حقول EMIS',
+          sub: props.recOn ? 'اضغط هنا بعد فتح الصفحات' : 'حقول وقوائم الطلاب والموظفين',
+          tone: 'green',
+        },
       ],
     },
   ];

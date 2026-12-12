@@ -147,6 +147,7 @@ function Main() {
   const [errors, setErrors] = useState<LogLine[]>([]);
   const [reloadKey, setReloadKey] = useState({ site: 0, emis: 0 });
   const [loading, setLoading] = useState<Record<Pane, boolean>>({ site: true, emis: true });
+  const [recOn, setRecOn] = useState(false); // (v8.55) «سحب حقول EMIS» يعمل الآن
   const [emisOk, setEmisOk] = useState(false); // (v8.51) هل EMIS مفتوح على «إدارة الطلاب» لمدرسة
   const [barLog, setBarLog] = useState<Record<Pane, string>>({ site: '', emis: '' });
   const [script, setScript] = useState<{ source: string; version: string } | null>(null);
@@ -837,6 +838,7 @@ function Main() {
               return;
             }
             if (m.k === K_EXIST) return void (str && onEmisList(str));
+            if (m.k === 'emis_rec_v1') return void (str && onRec(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
           }
@@ -1078,6 +1080,37 @@ function Main() {
     });
   };
   const openRoster = () => loadRoster(false);
+  /* ===================== (v8.55) سحب حقول EMIS ===================== */
+  const toggleRec = () => {
+    if (!recOn) {
+      emisRef.current?.injectJavaScript('window.__emisRecStart&&window.__emisRecStart();true;');
+      setRecOn(true);
+      Alert.alert(
+        'سحب حقول EMIS — بدأ',
+        'افتح في EMIS (الشريط السفلي ← EMIS):\n\n١- تعديل أي طالب، وافتح كل التبويبات وكل القوائم المنسدلة.\n٢- قائمة الموظفين، ثم تعديل أي موظف، وافتح كل التبويبات وكل القوائم المنسدلة.\n\nلا تضغط «حفظ» في EMIS.\n\nبعدها ارجع إلى الأدوات واضغط «إنهاء السحب»، فيُنشأ ملف أرسله لي.',
+      );
+      return;
+    }
+    emisRef.current?.injectJavaScript('window.__emisRecStop&&window.__emisRecStop();true;');
+  };
+  const onRec = async (raw: string) => {
+    let r: { on?: boolean; done?: boolean; data?: unknown };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (r.on) return setRecOn(true);
+    setRecOn(false);
+    if (!r.done || !r.data) return;
+    try {
+      const uri = (FileSystem.cacheDirectory || '') + 'حقول-EMIS.json';
+      await FileSystem.writeAsStringAsync(uri, JSON.stringify(r.data, null, 1));
+      await Sharing.shareAsync(uri, { mimeType: 'application/json', dialogTitle: 'حقول EMIS' });
+    } catch (e) {
+      Alert.alert('تعذّر حفظ الملف', (e as Error)?.message || '');
+    }
+  };
   /* ===================== (v8.43) قوائم الدرجات الرسمية (Word) ===================== */
   const schoolShort = (s: string) => s.replace(/^\s*(مدرسة|مدرسه)\s+/, '').trim();
   const classShort = (stage: string, room: string) =>
@@ -1125,6 +1158,7 @@ function Main() {
     else if (k === 'sheet56') startSheet('56');
     else if (k === 'sheet14') startSheet('14');
     else if (k === 'sheetGen') startSheet('gen');
+    else if (k === 'emisRec') toggleRec();
     else if (k === 'sheetWj') startSheet('wj');
     else if (k === 'roster') openRoster();
     else if (k === 'stats') startStats();
@@ -1801,7 +1835,7 @@ function Main() {
         {/* (v8.51) صفحتا الأدوات والإعدادات داخل التطبيق (فوق الصفحات، تحت الشريط السفلي) */}
         {showTools ? (
           <View style={[styles.stacked, { zIndex: 20, elevation: 20, backgroundColor: colors.bg }]}>
-            <ToolsScreen inline visible onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} />
+            <ToolsScreen inline visible onClose={() => setShowTools(false)} onTool={onTool} opsCount={ops.length} recOn={recOn} />
           </View>
         ) : null}
         {showSettings ? (

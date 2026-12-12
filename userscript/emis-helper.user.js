@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.54.0
+// @version      8.55.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3862,6 +3862,99 @@
     window.__emisCacheQuick = () => { rosterApi('emis_cache_v1', true); return true; };
     // (v8.34) أي مدرسة مفتوحة الآن في EMIS (0 = ليست صفحة «إدارة الطلاب» لمدرسة)
     window.__emisWhere = () => { const m = location.pathname.match(/schools\/(\d+)/); gmSet('emis_where_v1', JSON.stringify({ schoolId: m ? +m[1] : 0, t: Date.now() })); return true; };
+
+    /* (v8.55) «سحب حقول EMIS»: يسجّل ما يطلبه موقع EMIS نفسه أثناء فتح المستخدم لصفحات الطلاب والموظفين:
+       - قوائم الاختيارات (selectoption) كاملة — بيانات عامة
+       - شكل سجل الطالب/الموظف (أسماء الحقول ونوعها فقط، القيم النصية مخفية)
+       - عناوين الحقول والتبويبات الظاهرة في الصفحة
+       لا يُعدّل شيئاً في EMIS، ولا يحفظ أي اسم أو رقم هوية */
+    const REC_KEY = 'emis_rec_store_v1';
+    const recLoad = () => { try { return JSON.parse(localStorage.getItem(REC_KEY) || 'null'); } catch { return null; } };
+    const recSave = d => { try { localStorage.setItem(REC_KEY, JSON.stringify(d)); } catch { /* ignore */ } };
+    const maskPath = p => String(p || '').replace(/^https?:\/\/[^/]+/, '').replace(/\/\d{3,}(?=\/|\?|$)/g, '/{id}')
+      .replace(/([?&][^=&]+)=([^&]*)/g, (m, k, v) => k + '=' + (/^\d{1,5}$/.test(decodeURIComponent(v)) || /^(true|false|asc|desc|id)$/i.test(v) ? v : '…'));
+    const maskVal = (v, depth = 0) => {
+      if (v == null || typeof v === 'boolean') return v;
+      if (typeof v === 'number') return Math.abs(v) >= 1e6 ? '<رقم كبير>' : v;
+      if (typeof v === 'string') return /^\d{4}-\d{2}-\d{2}/.test(v) ? '<تاريخ>' : v === '' ? '' : `<نص ${[...v].length}>`;
+      if (depth > 8) return '<…>';
+      if (Array.isArray(v)) return v.length ? [maskVal(v[0], depth + 1), ...(v.length > 1 ? [`<+${v.length - 1}>`] : [])] : [];
+      const o = {};
+      for (const k of Object.keys(v)) o[k] = maskVal(v[k], depth + 1);
+      return o;
+    };
+    const isOpt = p => /\/selectoption\//i.test(p) || /\/CountryStructure\//i.test(p);
+    const recNote = (method, url, status, text, body) => {
+      const d = recLoad();
+      if (!d || !d.on) return;
+      const path = maskPath(url);
+      if (!/\/(selectoption|student|employee|CountryStructure|ministryentity|account|teacher)/i.test(path)) return;
+      let j = null;
+      try { j = JSON.parse(text); } catch { return; }
+      let data;
+      if (isOpt(path)) {
+        const arr = Array.isArray(j) ? j : Array.isArray(j && j.data) ? j.data : j;
+        data = Array.isArray(arr) && arr.length > 3000 ? arr.slice(0, 3000) : arr;
+      } else data = maskVal(j);
+      let req;
+      if (body) { try { req = maskVal(JSON.parse(body)); } catch { req = '<غير JSON>'; } }
+      const key = method + ' ' + path;
+      d.req[key] = { method, path, status, req, data, n: ((d.req[key] && d.req[key].n) || 0) + 1 };
+      recSave(d);
+    };
+    const recHook = () => {
+      if (window.__emisRecHooked) return;
+      window.__emisRecHooked = true;
+      const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (m, u) { this.__rec = { m: String(m || 'GET').toUpperCase(), u: String(u || '') }; return XO.apply(this, arguments); };
+      XMLHttpRequest.prototype.send = function (b) {
+        const r = this.__rec;
+        if (r) this.addEventListener('load', () => { try { recNote(r.m, this.responseURL || r.u, this.status, this.responseType === '' || this.responseType === 'text' ? this.responseText : JSON.stringify(this.response), typeof b === 'string' ? b : null); } catch { /* ignore */ } });
+        return XS.apply(this, arguments);
+      };
+      const F = window.fetch;
+      window.fetch = async function (input, init) {
+        const res = await F.apply(this, arguments);
+        try {
+          const u = typeof input === 'string' ? input : input && input.url;
+          res.clone().text().then(t => recNote(String((init && init.method) || 'GET').toUpperCase(), u, res.status, t, init && typeof init.body === 'string' ? init.body : null)).catch(() => {});
+        } catch { /* ignore */ }
+        return res;
+      };
+      // عناوين الحقول والتبويبات الظاهرة (لا القيم)
+      setInterval(() => {
+        const d = recLoad();
+        if (!d || !d.on) return;
+        const page = maskPath(location.pathname);
+        const pg = d.pages[page] || (d.pages[page] = { tabs: [], fields: [] });
+        const add = (arr, x) => { if (x && !arr.some(y => JSON.stringify(y) === JSON.stringify(x))) arr.push(x); };
+        document.querySelectorAll('.q-tab__label').forEach(t => add(pg.tabs, clean(t.textContent)));
+        document.querySelectorAll('.q-field').forEach(f => {
+          const lab = clean((f.querySelector('.q-field__label') || {}).textContent || f.getAttribute('aria-label') || '');
+          if (!lab) return;
+          const type = f.classList.contains('q-select') ? 'اختيار' : f.querySelector('input[type=date]') || /date/i.test(f.className) ? 'تاريخ' : f.querySelector('textarea') ? 'نص طويل' : f.querySelector('input[type=number]') ? 'رقم' : 'نص';
+          const sec = clean(((f.closest('.q-card, .q-expansion-item, section, .q-tab-panel') || {}).querySelector?.('.text-h6, .q-card__section .text-subtitle1, .q-item__label') || {}).textContent || '').slice(0, 60);
+          add(pg.fields, { label: lab, type, required: /\*/.test(lab) || !!f.querySelector('[aria-required=true]'), section: sec });
+        });
+        recSave(d);
+      }, 1500);
+    };
+    if (recLoad()?.on) recHook();
+    window.__emisRecStart = () => {
+      recSave({ on: true, t: Date.now(), req: {}, pages: {} });
+      recHook();
+      gmSet('emis_rec_v1', JSON.stringify({ on: true, t: Date.now() }));
+      return true;
+    };
+    window.__emisRecStop = () => {
+      const d = recLoad() || { req: {}, pages: {} };
+      d.on = false;
+      recSave(d);
+      const out = { app: 'بوابة EMIS', what: 'حقول وقوائم EMIS (بدون أسماء أو أرقام هوية)', at: new Date().toISOString(), requests: Object.values(d.req || {}), pages: d.pages || {} };
+      gmSet('emis_rec_v1', JSON.stringify({ on: false, done: true, t: Date.now(), data: out }));
+      try { localStorage.removeItem(REC_KEY); } catch { /* ignore */ }
+      return true;
+    };
 
     const api = createBar('مساعد EMIS',
       ui => guarded(ui, async () => {
