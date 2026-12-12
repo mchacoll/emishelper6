@@ -15,6 +15,8 @@ export type ArchiveState = {
   stage: string;
   room: string;
   style: FormStyle;
+  /** (v8.63) للطلاب: استمارات EMIS أو البطاقة المدرسية */
+  doc?: 'forms' | 'cards';
   listLoading?: boolean;
   listError?: string;
   students: ArchPerson[];
@@ -46,6 +48,7 @@ export function ArchiveScreen(props: {
 }) {
   const s = props.state;
   const st = s.kind === 'students';
+  const cards = st && s.doc === 'cards';
   const stages = [...new Set(s.students.map(p => p.stage || ''))];
   const rooms = [...new Set(s.students.filter(p => p.stage === s.stage).map(p => p.room || ''))];
   const sel = archSelection(s);
@@ -69,7 +72,7 @@ export function ArchiveScreen(props: {
         <IconButton icon="arrow-right" onPress={props.onBack} accessibilityLabel="رجوع" color={colors.text} bg={colors.card} />
         <View style={{ flex: 1 }}>
           <T bold style={{ fontSize: 18, color: colors.text }}>
-            أرشفة الاستمارات
+            {cards ? 'البطاقات المدرسية' : 'أرشفة الاستمارات'}
           </T>
           <T style={{ fontSize: 12, color: colors.muted }} numberOfLines={1}>
             {props.school || 'من EMIS'}
@@ -88,6 +91,27 @@ export function ArchiveScreen(props: {
             </Pressable>
           ))}
         </View>
+
+        {st ? (
+          <View style={{ flexDirection: ROW, gap: 8 }}>
+            {(
+              [
+                ['forms', 'استمارات EMIS', 'file-document-outline'],
+                ['cards', 'البطاقة المدرسية', 'card-account-details-outline'],
+              ] as const
+            ).map(([k, t, ic]) => {
+              const on = (s.doc || 'forms') === k;
+              return (
+                <Pressable key={k} onPress={() => props.onChange({ doc: k })} style={[styles.docBtn, on && { borderColor: colors.gold, backgroundColor: colors.goldSoft }]}>
+                  <Icon name={ic} size={22} color={on ? colors.gold : colors.muted} />
+                  <T bold style={{ fontSize: 13, color: on ? colors.gold : colors.muted }}>
+                    {t}
+                  </T>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
 
         <Box icon="file-tree-outline" title="النطاق">
           {s.listLoading && !list.length ? (
@@ -167,9 +191,9 @@ export function ArchiveScreen(props: {
 
         <Box icon="clipboard-check-outline" title="ملخص الأرشفة">
           <Line k="المدرسة" v={props.school || '—'} />
-          <Line k="عدد الاستمارات" v={String(sel.length)} />
+          <Line k={cards ? 'عدد البطاقات' : 'عدد الاستمارات'} v={cards ? `${sel.length} (${Math.ceil(sel.length / 10)} صفحة)` : String(sel.length)} />
           <Line k="الصور" v={sel.length <= PHOTO_LIMIT ? 'تُضمّن صورة كل شخص من EMIS' : `بدون صور (أكثر من ${PHOTO_LIMIT} استمارة)`} />
-          <T style={{ fontSize: 11.5, color: colors.muted }}>ملف واحد متعدد الصفحات، استمارة مستقلة لكل شخص، بحجم A4.</T>
+          <T style={{ fontSize: 11.5, color: colors.muted }}>{cards ? '10 بطاقات في كل صفحة A4، جاهزة للقص والتغليف.' : 'ملف واحد متعدد الصفحات، استمارة مستقلة لكل شخص، بحجم A4.'}</T>
         </Box>
 
         {s.running ? (
@@ -191,7 +215,7 @@ export function ArchiveScreen(props: {
         {s.error ? <T style={{ color: colors.red, fontSize: 13 }}>{s.error}</T> : null}
         <View style={{ flexDirection: ROW, gap: 8 }}>
           <MakeBtn icon="file-pdf-box" label="PDF" busy={s.busy === 'pdf'} disabled={!sel.length || !!s.running || !!s.busy} bg={colors.navy} onPress={() => props.onMake('pdf')} />
-          <MakeBtn icon="file-word-outline" label="Word" busy={s.busy === 'word'} disabled={!sel.length || !!s.running || !!s.busy} bg={colors.blue} onPress={() => props.onMake('word')} />
+          {cards ? null : <MakeBtn icon="file-word-outline" label="Word" busy={s.busy === 'word'} disabled={!sel.length || !!s.running || !!s.busy} bg={colors.blue} onPress={() => props.onMake('word')} />}
         </View>
       </ScrollView>
     </View>
@@ -243,6 +267,7 @@ function MakeBtn(props: { icon: IconName; label: string; busy: boolean; disabled
 
 const styles = themed(() =>
   StyleSheet.create({
+    docBtn: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 12, borderRadius: 16, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.card },
     top: { flexDirection: ROW, alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 10 },
     seg: { flexDirection: ROW, backgroundColor: colors.card, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, padding: 4, gap: 4 },
     segBtn: { flex: 1, flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 9, borderRadius: 8 },

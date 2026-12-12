@@ -22,6 +22,9 @@ import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, t
 import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
 import { ServicesScreen, type EmisPage, type ServicesState } from './src/ServicesScreen';
+import { ABS_NO, ABS_YES, attChanges, AttendanceScreen, type AttRow, type AttStage, type AttState, type RecRow, ymd } from './src/AttendanceScreen';
+import { SchoolStatsScreen, type DiffPerson, type SyncDiff } from './src/SchoolStatsScreen';
+import { cardsHtml, statsHtml as schoolStatsHtml, warningsHtml, type StatBlock } from './src/schoolDocs';
 import { HomeScreen, type HomeCounts, type HomeKey, type SyncState, type SyncStep } from './src/HomeScreen';
 import { archSelection, ArchiveScreen, type ArchiveState, type ArchPerson, PHOTO_LIMIT } from './src/ArchiveScreen';
 import { formsDocxBase64, formsHtml, type FormPerson } from './src/emisForms';
@@ -83,7 +86,10 @@ const K_BACKUP = 'emis_backup_before_edit_v1';
 const K_AUDIT = 'emis_audit_v1';
 const K_FORM_STYLE = 'app_form_style_v2';
 const K_SERVICES = 'app_emis_services_v1'; // (v8.62) قائمة صفحات EMIS المتاحة للحساب (أسماء ومسارات فقط)
-const K_FAVS = 'app_emis_favs_v1'; // (v8.62) الخدمات المفضلة // (v8.59) ألوان استمارات الأرشفة
+const K_FAVS = 'app_emis_favs_v1'; // (v8.62) الخدمات المفضلة
+const K_ATT_CLASSES = 'app_att_classes_v1'; // (v8.63) الصفوف والشعب (أسماء وأرقام فقط)
+const K_SNAP = 'app_sync_snap_v1'; // (v8.63) لقطة المزامنة السابقة للمقارنة (داخل الهاتف فقط)
+const K_DIFF = 'app_sync_diff_v1'; // (v8.63) التغييرات منذ المزامنة السابقة // (v8.59) ألوان استمارات الأرشفة
 const K_HOME_APP = 'app_home_counts_v1'; // (v8.58) أرقام الصفحة الرئيسية (أعداد فقط)
 const K_CACHE_APP = 'emis_cache_app_v1'; // (v8.34) نسخة بيانات EMIS لكل مدرسة في الهاتف
 const CACHE_MAX_AGE = 6 * 3600 * 1000;
@@ -168,8 +174,16 @@ function Main() {
   const [favs, setFavs] = useState<string[]>([]);
   const [emisTitle, setEmisTitle] = useState('');
   const emisFromServices = useRef(false);
+  // (v8.63) الغياب اليومي، ملخص اليوم، الإحصاء
+  const [att, setAttState] = useState<AttState>({ visible: false, tab: 'take', stages: [], date: ymd(new Date()), rows: [], orig: {}, record: [], threshold: 10 });
+  const attRef = useRef(att);
+  const setAtt = (f: (a: AttState) => AttState) => setAttState(a => (attRef.current = f(a)));
+  const [today, setToday] = useState<{ date: string; loading?: boolean; rooms: { taken?: boolean; absent?: number; error?: boolean }[] } | null>(null);
+  const [statsOn, setStatsOn] = useState(false);
+  const [statsBusy, setStatsBusy] = useState(false);
+  const [diff, setDiff] = useState<SyncDiff | null>(null);
   const menuTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' | 'services' = showSettings
+  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' | 'services' | 'attendance' | 'stats' = showSettings
     ? 'settings'
     : arch.visible
       ? 'archive'
@@ -177,6 +191,10 @@ function Main() {
         ? 'people'
         : services.visible
           ? 'services'
+          : att.visible
+            ? 'attendance'
+            : statsOn
+              ? 'stats'
           : showTools
             ? 'tools'
             : showHome
@@ -907,6 +925,7 @@ function Main() {
             if (m.k === 'emis_arch_v1') return void (str && onArch(str));
             if (m.k === 'emis_syncrec_v1') return void (str && onSyncRec(str));
             if (m.k === 'emis_menu_v1') return void (str && onMenu(str));
+            if (m.k === 'emis_att_v1') return void (str && onAtt(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
           }
@@ -948,6 +967,16 @@ function Main() {
           return true;
         }
         if (pageRef.current === 'home') return false;
+        if (pageRef.current === 'attendance' || pageRef.current === 'stats') {
+          const close = () => {
+            setAtt(a => ({ ...a, visible: false }));
+            setStatsOn(false);
+            setShowHome(true);
+          };
+          if (pageRef.current === 'attendance') attGuard(close);
+          else close();
+          return true;
+        }
         if (pageRef.current === 'services') {
           setServices(x => ({ ...x, visible: false }));
           setShowHome(true);
@@ -1285,6 +1314,33 @@ function Main() {
             ? a.stage
             : `${a.stage} ${a.room}`;
     const fname = `استمارات EMIS - ${what}`.replace(/[\\/:*?"<>|]/g, '-').trim();
+    // (v8.63) البطاقة المدرسية: 10 بطاقات في الصفحة
+    if (kind === 'students' && a.doc === 'cards') {
+      setArch(x => ({ ...x, busy: 'pdf' }));
+      try {
+        const f = await loadFontsB64();
+        const pick = (o: unknown, path: string) => path.split('.').reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), o);
+        const cards = people.map(p => {
+          const dob = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(pick(p.rec, 'dateOfBirth') || ''));
+          return {
+            name: sel.find(x => x.id === p.id)?.name || '',
+            stage: p.stage || '',
+            room: p.room || '',
+            birth: dob ? `${dob[1]}/${dob[2]}/${dob[3]}` : '',
+            idNo: String(pick(p.rec, 'identification.idNumber') || ''),
+            gender: '',
+            image: p.image,
+          };
+        });
+        await sharePdf(cardsHtml(cards, school, a.style.theme, f.r, f.b), `البطاقات المدرسية - ${what}`);
+        if (r.failed?.length) toast(`تعذّرت قراءة ${r.failed.length} ملف من EMIS — لم تُضمَّن`);
+      } catch (e) {
+        Alert.alert('تعذّر إنشاء البطاقات', (e as Error)?.message || '');
+      } finally {
+        setArch(x => ({ ...x, busy: '' }));
+      }
+      return;
+    }
     try {
       if (fmt === 'word') {
         const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
@@ -1359,6 +1415,7 @@ function Main() {
       saveHome({ teachers: rows.filter(x => x.teacher).length, staff: rows.filter(x => !x.teacher).length });
       if (syncRef.current.running) {
         r.rows.forEach(e => e.rec && (emisCache.current.staff[e.id] = e.rec));
+        diffStaff(r.rows.map(e => ({ id: e.id, name: e.name })));
         syncStep('staff', 'ok', String(rows.length));
         syncLists();
       }
@@ -1397,6 +1454,8 @@ function Main() {
     saveHome({ syncedAt: Date.now() });
     saveEmisCache();
     toast('تمت المزامنة الشاملة من EMIS');
+    if (attRef.current.stages.length) loadToday(true);
+    else attLoadClasses();
   };
   const syncAll = () => {
     if (syncRef.current.running) return;
@@ -1411,6 +1470,7 @@ function Main() {
         setRoster(r => ({ ...r, running: false, error: undefined, rows: res.rows, cachedAt: res.t, school: res.school || r.school }));
         if (peopleRef.current.kind === 'students') setPeople(p => ({ ...p, rows: studentRows(res.rows || []), school: res.school || p.school }));
         syncStep('students', 'ok', String(rows.length));
+        diffStudents(res.rows || []);
         syncStep('records', 'run', `0/${rows.length}`);
         emisRef.current?.injectJavaScript(`window.__emisArchive&&window.__emisArchive('students',${JSON.stringify(rows.map(r => Number(r.id)))},false,'emis_syncrec_v1');true;`);
       },
@@ -2201,14 +2261,6 @@ function Main() {
     toast('تم مسح بيانات المساعد (تسجيل الدخول وسجل العمليات باقيان)');
   };
 
-  if (!ready || !fontsLoaded) {
-    return (
-      <View style={[styles.fill, styles.center, { backgroundColor: colors.header }]}>
-        <ActivityIndicator color={colors.gold} size="large" />
-      </View>
-    );
-  }
-
   // (v8.60) عدد الطلاب في كل صف (للصفحة الرئيسية) بترتيب الصفوف
   const homeGrades = useMemo(() => {
     const m = new Map<string, number>();
@@ -2217,6 +2269,284 @@ function Main() {
   }, [roster.rows]);
 
   const split = false; // (v8.24) حُذف «عرض الشاشتين معاً»
+
+  /* (v8.63) الغياب اليومي: شعبة واحدة في كل حفظ، بنفس طلبات صفحة EMIS */
+  const attTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attCall = (action: string, args: Record<string, unknown>, onTimeout: () => void, ms = 45000) => {
+    if (attTimer.current) clearTimeout(attTimer.current);
+    attTimer.current = setTimeout(onTimeout, ms);
+    emisRef.current?.injectJavaScript(`window.__emisAtt&&window.__emisAtt(${JSON.stringify(action)},${JSON.stringify(args)});true;`);
+  };
+  useEffect(() => {
+    AsyncStorage.multiGet([K_ATT_CLASSES, K_DIFF])
+      .then(([[, a], [, b]]) => {
+        if (a) setAtt(x => ({ ...x, stages: JSON.parse(a) }));
+        if (b) setDiff(JSON.parse(b));
+      })
+      .catch(() => {});
+  }, []);
+  const attLoadClasses = () => {
+    setAtt(a => ({ ...a, classesLoading: true, error: undefined }));
+    attCall('classes', {}, () => setAtt(a => (a.classesLoading ? { ...a, classesLoading: false, error: 'EMIS لا يرد — سجّل الدخول وافتح المدرسة ثم أعد المحاولة' } : a)));
+  };
+  const attLoadDay = (stageId: number, roomId: number, date: string) => {
+    setAtt(a => ({ ...a, stageId, roomId, date, loading: true, error: undefined, rows: [], orig: {}, taken: false, sessionId: 0 }));
+    attCall('day', { stageId, classroomId: roomId, date, key: `${roomId}|${date}` }, () => setAtt(a => (a.loading ? { ...a, loading: false, error: 'EMIS لا يرد — أعد المحاولة' } : a)));
+  };
+  const openAttendance = () => {
+    setShowSettings(false);
+    setAtt(a => ({ ...a, visible: true, tab: 'take', date: a.date > ymd(new Date()) ? ymd(new Date()) : a.date }));
+    const a = attRef.current;
+    if (!a.stages.length) attLoadClasses();
+    else if (a.roomId && a.stageId) attLoadDay(a.stageId, a.roomId, a.date);
+    else if (a.stages[0]?.rooms[0]) attLoadDay(a.stages[0].id, a.stages[0].rooms[0].id, a.date);
+  };
+  const attMap = (rows: AttRow[]) => {
+    const orig: Record<number, string> = {};
+    rows.forEach(r => (orig[r.id] = r.absent ? r.type || ABS_NO : ''));
+    return orig;
+  };
+  const attToggle = (id: number) =>
+    setAtt(a => ({ ...a, rows: a.rows.map(r => (r.id === id ? { ...r, absent: !r.absent, type: r.absent ? '' : r.leave ? ABS_YES : ABS_NO } : r)) }));
+  const attType = (id: number) => setAtt(a => ({ ...a, rows: a.rows.map(r => (r.id === id ? { ...r, type: r.type === ABS_YES ? ABS_NO : ABS_YES } : r)) }));
+  const attSave = () => {
+    const a = attRef.current;
+    if (!a.roomId || a.saving) return;
+    if (!attChanges(a) && a.taken) return;
+    setAtt(x => ({ ...x, saving: true, error: undefined }));
+    attCall(
+      'save',
+      { stageId: a.stageId, classroomId: a.roomId, date: a.date, sessionId: a.sessionId || 0, key: `${a.roomId}|${a.date}`, absent: a.rows.filter(r => r.absent).map(r => ({ id: r.id, type: r.type || ABS_NO })) },
+      () => {
+        setAtt(x => (x.saving ? { ...x, saving: false } : x));
+        Alert.alert('لم يُؤكَّد الحفظ', 'EMIS لم يرد — افتح الشعبة مرة أخرى للتأكد');
+      },
+      60000,
+    );
+  };
+  // تغييرات غير محفوظة: تأكيد قبل تركها
+  const attGuard = (go: () => void) => {
+    const a = attRef.current;
+    if (!a.saving && attChanges(a) > 0)
+      Alert.alert('غياب غير محفوظ', `لديك ${attChanges(a)} تغيير لم يُحفظ في EMIS. تركه؟`, [
+        { text: 'البقاء', style: 'cancel' },
+        { text: 'ترك التغييرات', style: 'destructive', onPress: go },
+      ]);
+    else go();
+  };
+  const attLoadRecord = () => {
+    setAtt(a => ({ ...a, recLoading: true, recError: undefined }));
+    attCall('record', {}, () => setAtt(a => (a.recLoading ? { ...a, recLoading: false, recError: 'EMIS لا يرد — أعد المحاولة' } : a)), 90000);
+  };
+  // ملخص غياب اليوم للصفحة الرئيسية (قراءة فقط)
+  const todayAt = useRef(0);
+  const loadToday = (force = false) => {
+    const st = attRef.current.stages;
+    if (!st.length || (!force && Date.now() - todayAt.current < 5 * 60000)) return;
+    todayAt.current = Date.now();
+    const rooms = st.flatMap(x => x.rooms.map(r => ({ stageId: x.id, classroomId: r.id })));
+    setToday(t => ({ date: ymd(new Date()), rooms: t?.rooms || [], loading: true }));
+    attCall('today', { rooms, date: ymd(new Date()) }, () => setToday(t => (t ? { ...t, loading: false } : t)), 90000);
+  };
+  const onAtt = (raw: string) => {
+    let r: { action?: string; key?: string; error?: string; stages?: AttStage[]; rows?: AttRow[] & RecRow[]; sessionId?: number; taken?: boolean; ok?: boolean; date?: string; rooms?: { taken?: boolean; absent?: number; error?: boolean }[] };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (attTimer.current) clearTimeout(attTimer.current);
+    const a = attRef.current;
+    if (r.action === 'classes') {
+      if (r.error || !r.stages) return setAtt(x => ({ ...x, classesLoading: false, error: r.error || 'تعذّرت قراءة الصفوف' }));
+      const stages = r.stages.filter(x => x.rooms.length);
+      AsyncStorage.setItem(K_ATT_CLASSES, JSON.stringify(stages)).catch(() => {});
+      setAtt(x => ({ ...x, classesLoading: false, stages }));
+      if (a.visible && stages[0]?.rooms[0]) {
+        const keep = stages.find(x => x.id === a.stageId)?.rooms.find(x => x.id === a.roomId);
+        attLoadDay(keep ? a.stageId! : stages[0].id, keep ? a.roomId! : stages[0].rooms[0].id, a.date);
+      }
+      if (showHomeRef.current) setTimeout(() => loadToday(true), 300);
+      return;
+    }
+    if (r.action === 'day' || r.action === 'save') {
+      if (r.key !== `${a.roomId}|${a.date}`) return;
+      if (r.error) {
+        if (r.action === 'save') Alert.alert('لم يُحفظ الغياب في EMIS', r.error);
+        return setAtt(x => ({ ...x, loading: false, saving: false, error: r.action === 'day' ? r.error : x.error }));
+      }
+      const rows = (r.rows || []) as AttRow[];
+      setAtt(x => ({ ...x, loading: false, saving: false, rows, orig: attMap(rows), taken: !!r.taken, sessionId: r.sessionId || 0, savedAt: r.action === 'save' ? Date.now() : x.savedAt }));
+      if (r.action === 'save') {
+        toast(`تم حفظ الغياب في EMIS (${rows.filter(x => x.absent).length} غائب)`);
+        todayAt.current = 0;
+      }
+      return;
+    }
+    if (r.action === 'today') return setToday({ date: r.date || ymd(new Date()), rooms: r.rooms || [], loading: false });
+    if (r.action === 'record') {
+      if (r.error) return setAtt(x => ({ ...x, recLoading: false, recError: r.error }));
+      return setAtt(x => ({ ...x, recLoading: false, record: (r.rows || []) as RecRow[] }));
+    }
+  };
+  const showHomeRef = useRef(showHome);
+  showHomeRef.current = showHome;
+  useEffect(() => {
+    if (showHome && emisOk) loadToday();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showHome, emisOk]);
+  const sharePdf = async (html: string, name: string) => {
+    const { uri } = await Print.printToFileAsync({ html, width: 595, height: 842 });
+    const dest = (FileSystem.cacheDirectory || '') + name.replace(/[\\/:*?"<>|]/g, '-') + '.pdf';
+    await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
+    await FileSystem.moveAsync({ from: uri, to: dest });
+    await Sharing.shareAsync(dest, { mimeType: 'application/pdf', dialogTitle: name, UTI: 'com.adobe.pdf' });
+  };
+  const attLetters = async (who: RecRow | 'all') => {
+    const a = attRef.current;
+    const list = who === 'all' ? a.record.filter(r => r.absences >= a.threshold || r.fail).sort((x, y) => y.absences - x.absences) : [who];
+    if (!list.length) return;
+    setAtt(x => ({ ...x, busyLetter: who === 'all' ? 'all' : who.id }));
+    try {
+      const f = await loadFontsB64();
+      await sharePdf(warningsHtml(list, schoolRef.current || '', archRef.current.style.theme, f.r, f.b), who === 'all' ? `إنذارات الغياب (${list.length})` : `إنذار غياب - ${who.name}`);
+    } catch (e) {
+      Alert.alert('تعذّر إنشاء الإنذار', (e as Error)?.message || '');
+    } finally {
+      setAtt(x => ({ ...x, busyLetter: undefined }));
+    }
+  };
+
+  /* (v8.63) الإحصاء من بيانات المزامنة */
+  const staffRecs = (): Record<string, unknown>[] => {
+    const m = new Map<number, unknown>();
+    Object.entries(emisCache.current.staff).forEach(([id, r]) => m.set(Number(id), r));
+    if (peopleRef.current.kind === 'staff') peopleRef.current.rows.forEach(r => r.rec && m.set(r.id, r.rec));
+    return [...m.values()].filter(Boolean) as Record<string, unknown>[];
+  };
+  const schoolStats = useMemo(() => {
+    const rows = (roster.rows || []).filter(r => !r.failed).sort(rosterOrder);
+    const byStage = new Map<string, [number, number]>();
+    const byRoom = new Map<string, number>();
+    const ages = new Map<string, number>();
+    const now = new Date();
+    rows.forEach(r => {
+      const g = byStage.get(r.stage || 'بدون صف') || [0, 0];
+      if (r.gender === 'f') g[1]++;
+      else g[0]++;
+      byStage.set(r.stage || 'بدون صف', g);
+      byRoom.set(`${r.stage} / ${r.room || '—'}`, (byRoom.get(`${r.stage} / ${r.room || '—'}`) || 0) + 1);
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(r.dob || '');
+      if (m) {
+        let age = now.getFullYear() - Number(m[1]);
+        if (now.getMonth() + 1 < Number(m[2]) || (now.getMonth() + 1 === Number(m[2]) && now.getDate() < Number(m[3]))) age--;
+        if (age > 3 && age < 40) ages.set(`${age} سنة`, (ages.get(`${age} سنة`) || 0) + 1);
+      }
+    });
+    const staff = staffRecs();
+    const tStr = (v: unknown) => (v == null ? '' : String(v)).trim();
+    const isT = (r: Record<string, unknown>) => r.isTeacher === true || tStr(r.employeeCategory) === 'تدريسي';
+    const edu = new Map<string, [number, number]>();
+    const spec = new Map<string, number>();
+    const sex: [string, [number, number]][] = [
+      ['المعلمون', [0, 0]],
+      ['الإداريون والموظفون', [0, 0]],
+    ];
+    staff.forEach(r => {
+      const t = isT(r);
+      const e = tStr(r.educationLevel) || 'غير محدد';
+      const v = edu.get(e) || [0, 0];
+      v[t ? 0 : 1]++;
+      edu.set(e, v);
+      const sp = tStr(r.specialization);
+      if (t && sp) spec.set(sp, (spec.get(sp) || 0) + 1);
+      const female = Number(r.gender) === 2 || /انث|أنث/.test(tStr(r.gender));
+      sex[t ? 0 : 1][1][female ? 1 : 0]++;
+    });
+    const blocks: StatBlock[] = [];
+    if (rows.length) {
+      blocks.push({ title: 'الطلاب حسب الصف', legend: ['ذكور', 'إناث'], bars: [...byStage].map(([label, v]) => ({ label, values: v })) });
+      blocks.push({ title: 'عدد الطلاب في كل شعبة', legend: [], bars: [...byRoom].map(([label, n]) => ({ label, values: [n] })) });
+      if (ages.size) blocks.push({ title: 'أعمار الطلاب', legend: [], bars: [...ages].sort((x, y) => parseInt(x[0]) - parseInt(y[0])).map(([label, n]) => ({ label, values: [n] })) });
+    }
+    if (staff.length) {
+      blocks.push({ title: 'الكادر حسب الجنس', legend: ['ذكور', 'إناث'], bars: sex.map(([label, v]) => ({ label, values: v })) });
+      blocks.push({ title: 'التحصيل الدراسي', legend: ['معلمون', 'إداريون'], bars: [...edu].sort((x, y) => y[1][0] + y[1][1] - x[1][0] - x[1][1]).map(([label, v]) => ({ label, values: v })) });
+      if (spec.size) blocks.push({ title: 'المعلمون حسب الاختصاص', legend: [], bars: [...spec].sort((x, y) => y[1] - x[1]).slice(0, 15).map(([label, n]) => ({ label, values: [n] })) });
+    }
+    const totals: [string, number][] = [
+      ['طالب', rows.length],
+      ['شعبة', byRoom.size],
+      ['معلم', staff.filter(isT).length || homeCounts.teachers || 0],
+      ['موظف', staff.filter(r => !isT(r)).length || homeCounts.staff || 0],
+    ];
+    return { blocks, totals, empty: !rows.length && !staff.length };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roster.rows, people.rows, homeCounts, statsOn]);
+  const exportSchoolStats = async () => {
+    setStatsBusy(true);
+    try {
+      const f = await loadFontsB64();
+      await sharePdf(schoolStatsHtml(schoolStats.blocks, schoolStats.totals, schoolRef.current || '', archRef.current.style.theme, f.r, f.b), 'التقرير الإحصائي للمدرسة');
+    } catch (e) {
+      Alert.alert('تعذّر إنشاء التقرير', (e as Error)?.message || '');
+    } finally {
+      setStatsBusy(false);
+    }
+  };
+
+  /* (v8.63) مقارنة كل مزامنة بالسابقة (داخل الهاتف فقط) */
+  type Snap = { t: number; stu: Record<number, [string, string, string]>; staff: Record<number, string> };
+  const diffStudents = async (rows: RosterRow[]) => {
+    const now: Snap['stu'] = {};
+    rows.filter(r => !r.failed && r.id != null).forEach(r => (now[Number(r.id)] = [studentName(r, '4') || r.full || '', r.stage || '', r.room || '']));
+    let prev: Snap | null = null;
+    try {
+      prev = JSON.parse((await AsyncStorage.getItem(K_SNAP)) || 'null');
+    } catch {
+      /* ignore */
+    }
+    const n = Object.keys(now).length;
+    const snap: Snap = { t: Date.now(), stu: now, staff: prev?.staff || {} };
+    if (prev && Object.keys(prev.stu).length && n >= Object.keys(prev.stu).length * 0.5) {
+      const added: DiffPerson[] = [];
+      const removed: DiffPerson[] = [];
+      const moved: DiffPerson[] = [];
+      Object.entries(now).forEach(([id, [name, st, rm]]) => {
+        const o = prev!.stu[Number(id)];
+        if (!o) added.push({ name, stage: st, room: rm });
+        else if (o[1] !== st || o[2] !== rm) moved.push({ name, from: [o[1], o[2]].filter(Boolean).join(' / '), to: [st, rm].filter(Boolean).join(' / ') });
+      });
+      Object.entries(prev.stu).forEach(([id, [name, st, rm]]) => !now[Number(id)] && removed.push({ name, stage: st, room: rm }));
+      const d: SyncDiff = { t: snap.t, prevT: prev.t, added, removed, moved, staffAdded: [], staffRemoved: [] };
+      setDiff(d);
+      AsyncStorage.setItem(K_DIFF, JSON.stringify(d)).catch(() => {});
+    }
+    if (n) AsyncStorage.setItem(K_SNAP, JSON.stringify(snap)).catch(() => {});
+  };
+  const diffStaff = async (list: { id: number; name: string }[]) => {
+    let prev: Snap | null = null;
+    try {
+      prev = JSON.parse((await AsyncStorage.getItem(K_SNAP)) || 'null');
+    } catch {
+      /* ignore */
+    }
+    const now: Snap['staff'] = {};
+    list.forEach(e => (now[e.id] = e.name));
+    if (prev && Object.keys(prev.staff || {}).length && list.length >= Object.keys(prev.staff).length * 0.5) {
+      const staffAdded = list.filter(e => !prev!.staff[e.id]).map(e => ({ name: e.name }));
+      const staffRemoved = Object.entries(prev.staff)
+        .filter(([id]) => !now[Number(id)])
+        .map(([, name]) => ({ name }));
+      setDiff(d => {
+        const base: SyncDiff = d && Date.now() - d.t < 30 * 60000 ? d : { t: Date.now(), prevT: prev!.t, added: [], removed: [], moved: [], staffAdded: [], staffRemoved: [] };
+        const n = { ...base, staffAdded, staffRemoved };
+        AsyncStorage.setItem(K_DIFF, JSON.stringify(n)).catch(() => {});
+        return n;
+      });
+    }
+    if (list.length) AsyncStorage.setItem(K_SNAP, JSON.stringify({ t: prev?.t || Date.now(), stu: prev?.stu || {}, staff: now })).catch(() => {});
+  };
 
   /* (v8.62) خدمات EMIS: القائمة من EMIS نفسه حسب صلاحيات الحساب */
   useEffect(() => {
@@ -2280,6 +2610,8 @@ function Main() {
       setPeople(p => (p.visible ? { ...p, visible: false, one: undefined } : p));
       setArch(a => (a.visible && !a.running ? { ...a, visible: false } : a));
       setServices(x => (x.visible ? { ...x, visible: false } : x));
+      setAtt(a => (a.visible ? { ...a, visible: false } : a));
+      setStatsOn(false);
     };
     if (k === 'settings') return setShowSettings(true);
     hideAll();
@@ -2291,8 +2623,17 @@ function Main() {
     if (k === 'students') return openPeople('students');
     if (k === 'teachers') return openPeople('staff', 'teachers');
     if (k === 'staff') return openPeople('staff', 'admins');
-    if (k === 'archive') return openArchive();
+    if (k === 'archive') {
+      setArch(a => ({ ...a, doc: 'forms' }));
+      return openArchive();
+    }
     if (k === 'services') return openServices();
+    if (k === 'attendance') return openAttendance();
+    if (k === 'stats') return setStatsOn(true);
+    if (k === 'cards') {
+      setArch(a => ({ ...a, kind: 'students', doc: 'cards', scope: a.kind === 'students' ? a.scope : 'room' }));
+      return openArchive();
+    }
     emisFromServices.current = false;
     setEmisTitle('');
     setShowHome(false);
@@ -2350,6 +2691,15 @@ function Main() {
       </View>
     );
   };
+
+  // (v8.63) شاشة التحميل بعد كل الـ hooks (وضعها قبلها كان يُغلق التطبيق)
+  if (!ready || !fontsLoaded) {
+    return (
+      <View style={[styles.fill, styles.center, { backgroundColor: colors.header }]}>
+        <ActivityIndicator color={colors.gold} size="large" />
+      </View>
+    );
+  }
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: page === 'web' || page === 'home' || page === 'tools' || page === 'settings' ? colors.header : colors.bg }]} edges={['top']}>
@@ -2410,12 +2760,48 @@ function Main() {
         {/* (v8.51) صفحتا الأدوات والإعدادات داخل التطبيق (فوق الصفحات، تحت الشريط السفلي) */}
         {showHome ? (
           <View style={[styles.stacked, { zIndex: 19, elevation: 19, backgroundColor: colors.bg }]}>
-            <HomeScreen school={roster.school} counts={homeCounts} grades={homeGrades} emisOk={emisOk} sync={sync} onSync={syncAll} updateBadge={!!pendingUpdate} onGo={goHome} />
+            <HomeScreen school={roster.school} counts={homeCounts} grades={homeGrades} emisOk={emisOk} sync={sync} onSync={syncAll} today={today} updateBadge={!!pendingUpdate} onGo={goHome} />
           </View>
         ) : null}
         {showTools ? (
           <View style={[styles.stacked, { zIndex: 20, elevation: 20, backgroundColor: colors.bg }]}>
             <ToolsScreen inline visible onClose={() => goHome('home')} onTool={onTool} opsCount={ops.length} recOn={recOn} backRef={toolsBack} />
+          </View>
+        ) : null}
+        {att.visible ? (
+          <View style={[styles.stacked, { zIndex: 20.4, elevation: 20.4, backgroundColor: colors.bg }]}>
+            <AttendanceScreen
+              state={att}
+              school={roster.school}
+              onBack={() => attGuard(() => goHome('home'))}
+              onChange={c => setAtt(a => ({ ...a, ...c }))}
+              onPickRoom={(st, rm) => attGuard(() => attLoadDay(st, rm, attRef.current.date))}
+              onDate={d => attGuard(() => (attRef.current.roomId && attRef.current.stageId ? attLoadDay(attRef.current.stageId, attRef.current.roomId, d) : setAtt(a => ({ ...a, date: d }))))}
+              onToggle={attToggle}
+              onType={attType}
+              onAllPresent={() => setAtt(a => ({ ...a, rows: a.rows.map(r => ({ ...r, absent: false, type: '' })) }))}
+              onSave={attSave}
+              onReloadClasses={attLoadClasses}
+              onLoadRecord={attLoadRecord}
+              onLetter={attLetters}
+            />
+          </View>
+        ) : null}
+        {statsOn ? (
+          <View style={[styles.stacked, { zIndex: 20.4, elevation: 20.4, backgroundColor: colors.bg }]}>
+            <SchoolStatsScreen
+              totals={schoolStats.totals}
+              blocks={schoolStats.blocks}
+              diff={diff}
+              empty={schoolStats.empty}
+              busy={statsBusy}
+              onBack={() => goHome('home')}
+              onExport={exportSchoolStats}
+              onSync={() => {
+                goHome('home');
+                syncAll();
+              }}
+            />
           </View>
         ) : null}
         {services.visible ? (
