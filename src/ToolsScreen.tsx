@@ -15,6 +15,7 @@ export type ToolKey =
   | 'emisRec'
   | 'staff'
   | 'studentFiles'
+  | 'archive'
   | 'sheetWj'
   | 'roster'
   | 'stats'
@@ -74,12 +75,13 @@ export function ToolsScreen(props: {
     {
       id: 'files',
       title: 'ملفات EMIS',
-      desc: 'الموظفون وملفات الطلاب',
+      desc: 'الموظفون وملفات الطلاب والأرشفة',
       icon: 'card-account-details-outline',
       tone: 'purple',
       items: [
         { k: 'staff', icon: 'account-tie', title: 'الموظفون', sub: 'معلومات كل موظف من EMIS', tone: 'purple' },
         { k: 'studentFiles', icon: 'account-school', title: 'ملفات الطلاب', sub: 'معلومات كل طالب من EMIS', tone: 'purple' },
+        { k: 'archive', icon: 'archive-arrow-down-outline', title: 'أرشفة الاستمارات', sub: 'استمارات EMIS للطلاب والموظفين PDF و Word', tone: 'purple' },
       ],
     },
     {

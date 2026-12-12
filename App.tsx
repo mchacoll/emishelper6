@@ -22,6 +22,8 @@ import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, t
 import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
 import { HomeScreen, type HomeCounts, type HomeKey } from './src/HomeScreen';
+import { archSelection, ArchiveScreen, type ArchiveState, type ArchPerson, PHOTO_LIMIT } from './src/ArchiveScreen';
+import { formsDocxBase64, formsHtml, type FormPerson } from './src/emisForms';
 import { missingFields, rawValue, STAFF_SECTIONS, withStatus } from './src/emisFields';
 import { SheetPicker, type ToolKey, ToolsScreen } from './src/ToolsScreen';
 import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows, studentName } from './src/roster';
@@ -78,6 +80,7 @@ const K_SEND = 'emis_send_req_v1';
 const K_UPD = 'emis_upd_req_v1';
 const K_BACKUP = 'emis_backup_before_edit_v1';
 const K_AUDIT = 'emis_audit_v1';
+const K_FORM_STYLE = 'app_form_style_v1'; // (v8.59) ألوان استمارات الأرشفة
 const K_HOME_APP = 'app_home_counts_v1'; // (v8.58) أرقام الصفحة الرئيسية (أعداد فقط)
 const K_CACHE_APP = 'emis_cache_app_v1'; // (v8.34) نسخة بيانات EMIS لكل مدرسة في الهاتف
 const CACHE_MAX_AGE = 6 * 3600 * 1000;
@@ -130,11 +133,16 @@ function Main() {
   showToolsRef.current = showTools;
   const [people, setPeople] = useState<PeopleState>({ visible: false, kind: 'staff', loading: false, rows: [] });
   const peopleOn = people.visible;
+  const [arch, setArch] = useState<ArchiveState>({ visible: false, kind: 'students', scope: 'room', stage: '', room: '', style: { theme: 'olive', ink: '#111111' }, students: [], staff: [] });
+  const archRef = useRef(arch);
+  archRef.current = arch;
+  const peopleBack = useRef<(() => boolean) | null>(null);
+  const schoolRef = useRef('');
   // (v8.51) الصفحة الظاهرة فوق الشريط السفلي
   // (v8.58) الرئيسية، وإدارة الموظفين/الطلاب صفحات داخل التطبيق أيضاً
   const [showHome, setShowHome] = useState(true);
   const [homeCounts, setHomeCounts] = useState<HomeCounts>({});
-  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' = showSettings ? 'settings' : peopleOn ? 'people' : showTools ? 'tools' : showHome ? 'home' : 'web';
+  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' = showSettings ? 'settings' : arch.visible ? 'archive' : peopleOn ? 'people' : showTools ? 'tools' : showHome ? 'home' : 'web';
   const pageRef = useRef(page);
   pageRef.current = page;
   const [sheetPick, setSheetPick] = useState<{ kind: SheetKind; options: { key: string; label: string; count: number }[]; rows: RosterRow[] } | null>(null);
@@ -147,6 +155,7 @@ function Main() {
   }, []);
   const qeedSchool = useRef(0);
   const [roster, setRoster] = useState<RosterState>({ visible: false, running: false });
+  schoolRef.current = roster.school || '';
   const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf' | 'word' | 'form6'>('');
   const rosterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [placeFix, setPlaceFix] = useState<PlaceFixState>({ visible: false, step: 'site' });
@@ -856,6 +865,7 @@ function Main() {
             if (m.k === 'emis_staff_v1') return void (str && onStaff(str));
             if (m.k === 'emis_one_v1') return void (str && onOne(str));
             if (m.k === 'emis_save_v1') return void (str && onSaveResult(str));
+            if (m.k === 'emis_arch_v1') return void (str && onArch(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
           }
@@ -881,8 +891,15 @@ function Main() {
       if (pageRef.current !== 'web') {
         // (v8.57) داخل قسم في الأدوات: الرجوع إلى الأقسام أولاً
         if (pageRef.current === 'tools' && toolsBack.current?.()) return true;
+        if (pageRef.current === 'archive') {
+          if (archRef.current.running) emisRef.current?.injectJavaScript('window.__emisArchiveStop&&window.__emisArchiveStop();true;');
+          setArch(a => ({ ...a, visible: false, running: false }));
+          if (!showToolsRef.current) setShowHome(true);
+          return true;
+        }
         if (pageRef.current === 'people') {
           if (peopleRef.current.one) setPeople(p => ({ ...p, one: undefined }));
+          else if (peopleBack.current?.()) return true;
           else {
             setPeople(p => ({ ...p, visible: false }));
             if (!showToolsRef.current) setShowHome(true);
@@ -1115,8 +1132,13 @@ function Main() {
   const studentRows = (rows: RosterRow[]): PersonRow[] =>
     rows
       .filter(r => !r.failed && r.id != null)
-      .map(r => ({ id: Number(r.id), name: studentName(r, '4') || r.full || '', sub: [r.stage, r.room].filter(Boolean).join(' · '), tags: [], group: r.stage || 'بدون صف' }))
-      .sort((a, b) => a.group.localeCompare(b.group, 'ar') || a.name.localeCompare(b.name, 'ar'));
+      .sort(rosterOrder)
+      .map(r => ({ id: Number(r.id), name: studentName(r, '4') || r.full || '', sub: [r.stage, r.room].filter(Boolean).join(' · '), tags: [], group: r.stage || 'بدون صف', room: r.room || 'بدون شعبة' }));
+  // ترتيب الطلاب: الصف ثم الشعبة ثم الاسم
+  const rosterOrder = (a: RosterRow, b: RosterRow) =>
+    String(a.gk || '').localeCompare(String(b.gk || ''), 'en', { numeric: true }) ||
+    String(a.rk || '').localeCompare(String(b.rk || ''), 'ar', { numeric: true }) ||
+    (studentName(a, '4') || a.full || '').localeCompare(studentName(b, '4') || b.full || '', 'ar');
   // أي انتقال إلى الموقع أو EMIS (من أي مكان في التطبيق) يُخفي الرئيسية
   const firstActive = useRef(true);
   useEffect(() => {
@@ -1126,6 +1148,113 @@ function Main() {
     }
     setShowHome(false);
   }, [active]);
+  /* ===================== (v8.59) أرشفة استمارات EMIS ===================== */
+  useEffect(() => {
+    AsyncStorage.getItem(K_FORM_STYLE)
+      .then(v => v && setArch(a => ({ ...a, style: { ...a.style, ...JSON.parse(v) } })))
+      .catch(() => {});
+  }, []);
+  // قائمة الموظفين للأرشفة = نفس قائمة «الموظفون»
+  useEffect(() => {
+    if (people.kind === 'staff') setArch(a => ({ ...a, staff: people.rows.map(r => ({ id: r.id, name: r.name, teacher: !!r.teacher })), listLoading: a.kind === 'staff' ? people.loading : a.listLoading, listError: a.kind === 'staff' ? people.error : a.listError }));
+  }, [people.rows, people.kind, people.loading, people.error]);
+  const archLoadStudents = (force = false) => {
+    setArch(a => ({ ...a, listLoading: true, listError: undefined }));
+    withEmisData({
+      force,
+      onDone: res => {
+        if (res.error) return setArch(a => ({ ...a, listLoading: false, listError: res.error }));
+        const students: ArchPerson[] = (res.rows || [])
+          .filter(r => !r.failed && r.id != null)
+          .sort(rosterOrder)
+          .map(r => ({ id: Number(r.id), name: studentName(r, '4') || r.full || '', stage: r.stage || '', room: r.room || '' }));
+        setArch(a => {
+          const stage = a.stage && students.some(p => p.stage === a.stage) ? a.stage : students[0]?.stage || '';
+          const room = students.some(p => p.stage === stage && p.room === a.room) ? a.room : students.find(p => p.stage === stage)?.room || '';
+          return { ...a, listLoading: false, students, stage, room };
+        });
+      },
+    });
+  };
+  const archLoadStaff = () => {
+    setArch(a => ({ ...a, listLoading: true, listError: undefined }));
+    whereThen(id => {
+      if (id <= 0) return setArch(a => ({ ...a, listLoading: false, listError: id === 0 ? 'افتح المدرسة في EMIS أولاً' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' }));
+      setPeople(p => ({ ...p, kind: 'staff', loading: true, error: undefined, rows: p.kind === 'staff' ? p.rows : [], one: undefined }));
+      emisRef.current?.injectJavaScript('window.__emisStaffList&&window.__emisStaffList();true;');
+    });
+  };
+  const openArchive = () => {
+    setShowSettings(false);
+    setArch(a => ({ ...a, visible: true, error: undefined }));
+    if (!archRef.current.students.length) archLoadStudents();
+  };
+  const archChange = (c: Partial<ArchiveState>) => {
+    setArch(a => ({ ...a, ...c }));
+    if (c.style) AsyncStorage.setItem(K_FORM_STYLE, JSON.stringify(c.style)).catch(() => {});
+    if (c.kind === 'staff' && !(peopleRef.current.kind === 'staff' && peopleRef.current.rows.length)) archLoadStaff();
+    if (c.kind === 'students' && !archRef.current.students.length) archLoadStudents();
+  };
+  const archFmt = useRef<'pdf' | 'word'>('pdf');
+  const archMake = (fmt: 'pdf' | 'word') => {
+    const sel = archSelection(archRef.current);
+    if (!sel.length) return;
+    archFmt.current = fmt;
+    setArch(a => ({ ...a, running: true, done: 0, total: sel.length, error: undefined }));
+    const kind = archRef.current.kind === 'staff' ? 'staff' : 'student';
+    emisRef.current?.injectJavaScript(`window.__emisArchive&&window.__emisArchive(${JSON.stringify(kind)},${JSON.stringify(sel.map(p => p.id))},${sel.length <= PHOTO_LIMIT});true;`);
+  };
+  const onArch = async (raw: string) => {
+    let r: { running?: boolean; done?: number; total?: number; error?: string; recs?: Record<string, unknown>; opts?: Record<string, [string, string][]>; images?: Record<string, string>; failed?: number[] };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!archRef.current.running) return;
+    if (r.running) return setArch(a => ({ ...a, done: r.done, total: r.total || a.total }));
+    if (r.error || !r.recs) return setArch(a => ({ ...a, running: false, error: r.error || 'تعذّرت القراءة من EMIS' }));
+    const a = archRef.current;
+    const sel = archSelection(a);
+    const people: FormPerson[] = sel.filter(p => r.recs![p.id]).map(p => ({ id: p.id, rec: r.recs![p.id], image: r.images?.[p.id], stage: p.stage, room: p.room }));
+    const fmt = archFmt.current;
+    setArch(x => ({ ...x, running: false, busy: fmt }));
+    const school = schoolRef.current;
+    const kind = a.kind;
+    const what =
+      kind === 'staff'
+        ? a.scope === 'teachers'
+          ? 'المعلمون'
+          : a.scope === 'admins'
+            ? 'الإداريون'
+            : 'الموظفون'
+        : a.scope === 'school'
+          ? school || 'المدرسة'
+          : a.scope === 'stage'
+            ? a.stage
+            : `${a.stage} ${a.room}`;
+    const fname = `استمارات EMIS - ${what}`.replace(/[\\/:*?"<>|]/g, '-').trim();
+    try {
+      if (fmt === 'word') {
+        const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
+        await FileSystem.writeAsStringAsync(uri, formsDocxBase64(kind, people, r.opts || {}, school, a.style), { encoding: FileSystem.EncodingType.Base64 });
+        await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: fname });
+      } else {
+        const f = await loadFontsB64();
+        const { uri } = await Print.printToFileAsync({ html: formsHtml(kind, people, r.opts || {}, school, a.style, f.r, f.b), width: 595, height: 842 });
+        const dest = (FileSystem.cacheDirectory || '') + fname + '.pdf';
+        await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
+        await FileSystem.moveAsync({ from: uri, to: dest });
+        await Sharing.shareAsync(dest, { mimeType: 'application/pdf', dialogTitle: fname, UTI: 'com.adobe.pdf' });
+      }
+      if (r.failed?.length) toast(`تعذّرت قراءة ${r.failed.length} ملف من EMIS — لم تُضمَّن`);
+    } catch (e) {
+      Alert.alert('تعذّر إنشاء الاستمارات', (e as Error)?.message || '');
+    } finally {
+      setArch(x => ({ ...x, busy: '' }));
+    }
+  };
+
   const saveHome = (c: Partial<HomeCounts>) =>
     setHomeCounts(h => {
       const n = { ...h, ...c };
@@ -1345,6 +1474,7 @@ function Main() {
     else if (k === 'emisRec') toggleRec();
     else if (k === 'staff') openPeople('staff');
     else if (k === 'studentFiles') openPeople('students');
+    else if (k === 'archive') openArchive();
     else if (k === 'sheetWj') startSheet('wj');
     else if (k === 'roster') openRoster();
     else if (k === 'stats') startStats();
@@ -1931,6 +2061,7 @@ function Main() {
       setShowTools(false);
       setShowSettings(false);
       setPeople(p => (p.visible ? { ...p, visible: false, one: undefined } : p));
+      setArch(a => (a.visible && !a.running ? { ...a, visible: false } : a));
     };
     if (k === 'settings') return setShowSettings(true);
     hideAll();
@@ -1940,6 +2071,7 @@ function Main() {
       return setShowTools(true);
     }
     if (k === 'staff' || k === 'students') return openPeople(k);
+    if (k === 'archive') return openArchive();
     setShowHome(false);
     if (k === 'emis' && emisStale.current) {
       emisStale.current = false;
@@ -2062,6 +2194,27 @@ function Main() {
               onCloseOne={() => setPeople(p => ({ ...p, one: undefined }))}
               onSave={savePerson}
               onPickImage={pickImage}
+              backRef={peopleBack}
+            />
+          </View>
+        ) : null}
+        {arch.visible ? (
+          <View style={[styles.stacked, { zIndex: 20.7, elevation: 20.7, backgroundColor: colors.bg }]}>
+            <ArchiveScreen
+              state={arch}
+              school={roster.school}
+              onBack={() => {
+                if (arch.running) emisRef.current?.injectJavaScript('window.__emisArchiveStop&&window.__emisArchiveStop();true;');
+                setArch(a => ({ ...a, visible: false, running: false }));
+                if (!showTools) setShowHome(true);
+              }}
+              onChange={archChange}
+              onReload={() => (arch.kind === 'staff' ? archLoadStaff() : archLoadStudents(true))}
+              onMake={archMake}
+              onStop={() => {
+                emisRef.current?.injectJavaScript('window.__emisArchiveStop&&window.__emisArchiveStop();true;');
+                setArch(a => ({ ...a, running: false }));
+              }}
             />
           </View>
         ) : null}

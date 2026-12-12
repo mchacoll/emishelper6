@@ -1,6 +1,6 @@
 /* (v8.58) «الموظفون» و«ملفات الطلاب» من EMIS: قائمة، وصفحة واحدة لكل شخص بأقسام استمارة EMIS، والتعديل:
    الاختيار من قوائم EMIS نفسها، والكتابة للحقول النصية، ثم مراجعة القديم ← الجديد قبل الحفظ (شخص واحد في كل مرة) */
-import { useEffect, useMemo, useState } from 'react';
+import { type MutableRefObject, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -14,6 +14,8 @@ export type PersonRow = {
   sub: string;
   group: string;
   tags: string[];
+  /** للطلاب: الشعبة (والصف في group) */
+  room?: string;
   /** للموظفين: من سجل EMIS الكامل */
   rec?: unknown;
   miss?: number;
@@ -66,12 +68,28 @@ export function PeopleScreen(props: {
   onCloseOne: () => void;
   onSave: (changes: SaveChange[], image: string | null) => void;
   onPickImage: () => Promise<string | null>;
+  backRef?: MutableRefObject<(() => boolean) | null>;
 }) {
   const s = props.state;
   const staff = s.kind === 'staff';
   const [q, setQ] = useState('');
   const [grp, setGrp] = useState('');
-  useEffect(() => setGrp(''), [s.kind]);
+  // (v8.59) الطلاب: الصفوف ← الشعب ← الطلاب
+  const [lvStage, setLvStage] = useState<string | null>(null);
+  const [lvRoom, setLvRoom] = useState<string | null>(null);
+  useEffect(() => {
+    setGrp('');
+    setLvStage(null);
+    setLvRoom(null);
+  }, [s.kind]);
+  useEffect(() => {
+    if (!props.backRef) return;
+    props.backRef.current = () => {
+      if (lvRoom != null) return (setLvRoom(null), true);
+      if (lvStage != null) return (setLvStage(null), true);
+      return false;
+    };
+  });
   const groups = useMemo(() => {
     if (staff) {
       const t = s.rows.filter(r => r.teacher).length;
@@ -94,7 +112,27 @@ export function PeopleScreen(props: {
       (!nq || norm(`${r.name} ${r.sub} ${r.tags.join(' ')}`).includes(nq)),
   );
   const withRec = s.rows.filter(r => r.rec);
-
+  const drill = !staff && !nq;
+  const stageList = useMemo(() => {
+    const m = new Map<string, { n: number; rooms: Map<string, number> }>();
+    s.rows.forEach(r => {
+      const g = m.get(r.group) || { n: 0, rooms: new Map() };
+      g.n++;
+      g.rooms.set(r.room || 'بدون شعبة', (g.rooms.get(r.room || 'بدون شعبة') || 0) + 1);
+      m.set(r.group, g);
+    });
+    return [...m.entries()];
+  }, [s.rows]);
+  const curStage = stageList.find(([g]) => g === lvStage);
+  type Lv = { key: string; title: string; sub: string; n: number; onPress: () => void };
+  const levelItems: Lv[] | null = !drill
+    ? null
+    : lvStage == null
+      ? stageList.map(([g, v]) => ({ key: g, title: g, sub: `${v.rooms.size} ${v.rooms.size > 2 ? 'شعب' : 'شعبة'}`, n: v.n, onPress: () => setLvStage(g) }))
+      : lvRoom == null && curStage
+        ? [...curStage[1].rooms.entries()].map(([r, n]) => ({ key: r, title: r === 'بدون شعبة' ? r : `شعبة ${r}`, sub: lvStage, n, onPress: () => setLvRoom(r) }))
+        : null;
+  const drillRows = drill && lvStage != null && lvRoom != null ? shown.filter(r => r.group === lvStage && (r.room || 'بدون شعبة') === lvRoom) : shown;
   if (s.one) {
     const row = s.rows.find(r => r.id === s.one?.id);
     return <Profile key={s.one.id} kind={s.kind} one={s.one} name={row?.name || ''} onClose={props.onCloseOne} onRetry={() => props.onOpen(s.one!.id)} onSave={props.onSave} onPickImage={props.onPickImage} />;
@@ -103,10 +141,14 @@ export function PeopleScreen(props: {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <View style={styles.top}>
-        {props.onBack ? <IconButton icon="arrow-right" onPress={props.onBack} accessibilityLabel="رجوع" color={colors.text} bg={colors.card} /> : null}
+        {drill && lvStage != null ? (
+          <IconButton icon="arrow-right" onPress={() => (lvRoom != null ? setLvRoom(null) : setLvStage(null))} accessibilityLabel="رجوع" color={colors.text} bg={colors.card} />
+        ) : props.onBack ? (
+          <IconButton icon="arrow-right" onPress={props.onBack} accessibilityLabel="رجوع" color={colors.text} bg={colors.card} />
+        ) : null}
         <View style={{ flex: 1 }}>
-          <T bold style={{ fontSize: 18, color: colors.text }}>
-            {staff ? 'إدارة الموظفين' : 'إدارة الطلاب'}
+          <T bold style={{ fontSize: 18, color: colors.text }} numberOfLines={1}>
+            {staff ? 'إدارة الموظفين' : drill && lvStage != null ? `${lvStage}${lvRoom != null ? ' · ' + (lvRoom === 'بدون شعبة' ? lvRoom : 'شعبة ' + lvRoom) : ''}` : 'إدارة الطلاب'}
           </T>
           <T style={{ fontSize: 12, color: colors.muted }} numberOfLines={1}>
             {s.school || 'من EMIS'}
@@ -128,6 +170,12 @@ export function PeopleScreen(props: {
         {s.rows.length ? (
           <View style={{ flexDirection: ROW, gap: 8 }}>
             <Stat n={s.rows.length} label={staff ? 'موظف' : 'طالب'} />
+            {!staff ? (
+              <>
+                <Stat n={stageList.length} label="صف" />
+                <Stat n={stageList.reduce((a, [, v]) => a + v.rooms.size, 0)} label="شعبة" />
+              </>
+            ) : null}
             {staff && withRec.length ? (
               <>
                 <Stat n={withRec.filter(r => r.hasImage).length} label="بصورة" />
@@ -136,11 +184,13 @@ export function PeopleScreen(props: {
             ) : null}
           </View>
         ) : null}
+        {staff ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, flexDirection: ROW }}>
           {groups.map(([g, label]) => (
             <Chip key={g || 'all'} on={grp === g} label={label} warn={g === 'ناقص'} onPress={() => setGrp(g)} />
           ))}
         </ScrollView>
+        ) : null}
       </View>
       {s.loading && !s.rows.length ? (
         <View style={{ padding: 30, alignItems: 'center', gap: 8 }}>
@@ -151,9 +201,36 @@ export function PeopleScreen(props: {
         <View style={[styles.note, { margin: 14 }]}>
           <T style={{ color: colors.red }}>{s.error}</T>
         </View>
+      ) : levelItems ? (
+        <FlatList
+          data={levelItems}
+          keyExtractor={x => x.key}
+          contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 30, gap: 8 }}
+          ListEmptyComponent={<T style={{ textAlign: 'center', color: colors.muted, padding: 20 }}>اضغط زر المزامنة للقراءة من EMIS</T>}
+          renderItem={({ item }) => (
+            <Pressable onPress={item.onPress} style={({ pressed }) => [styles.card, pressed && { backgroundColor: colors.bg }]}>
+              <View style={[styles.av, { backgroundColor: colors.blueSoft }]}>
+                <Icon name={lvStage == null ? 'google-classroom' : 'account-group-outline'} size={24} color={colors.blue} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <T bold style={{ fontSize: 15, color: colors.text }}>
+                  {item.title}
+                </T>
+                <T style={{ fontSize: 12, color: colors.muted }}>{item.sub}</T>
+              </View>
+              <View style={styles.countPill}>
+                <T bold style={{ fontSize: 13, color: colors.text }}>
+                  {item.n}
+                </T>
+                <T style={{ fontSize: 10, color: colors.muted }}>طالب</T>
+              </View>
+              <Icon name="chevron-left" size={20} color={colors.track} />
+            </Pressable>
+          )}
+        />
       ) : (
         <FlatList
-          data={shown}
+          data={drillRows}
           keyExtractor={r => String(r.id)}
           contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 30, gap: 8 }}
           ListEmptyComponent={<T style={{ textAlign: 'center', color: colors.muted, padding: 20 }}>{s.rows.length ? 'لا توجد نتائج' : 'اضغط زر المزامنة للقراءة من EMIS'}</T>}
@@ -572,6 +649,7 @@ const styles = themed(() =>
     dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
     sheet: { backgroundColor: colors.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10 },
     opt: { flexDirection: ROW, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 10, borderRadius: 8 },
+    countPill: { alignItems: 'center', paddingHorizontal: 10, paddingVertical: 2, borderRadius: 8, backgroundColor: colors.bg },
     rev: { padding: 10, borderRadius: 8, backgroundColor: colors.bg, gap: 3 },
   }),
 );

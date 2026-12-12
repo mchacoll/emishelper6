@@ -48,7 +48,7 @@ export function utf8(s: string): Uint8Array {
   }
   return out.slice(0, o);
 }
-export function zipStored(files: { name: string; data: string }[]): Uint8Array {
+export function zipStored(files: { name: string; data: string | Uint8Array }[]): Uint8Array {
   const parts: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
@@ -56,7 +56,7 @@ export function zipStored(files: { name: string; data: string }[]): Uint8Array {
   const u32 = (v: number) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
   for (const f of files) {
     const name = utf8(f.name);
-    const data = utf8(f.data);
+    const data = typeof f.data === 'string' ? utf8(f.data) : f.data;
     const crc = crc32(data);
     const head = Uint8Array.from([
       ...u32(0x04034b50), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21),

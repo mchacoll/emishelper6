@@ -5,7 +5,7 @@ import { colors, radius, ROW, themed } from './theme';
 import { Icon, type IconName, T } from './ui';
 
 export type HomeCounts = { students?: number; teachers?: number; staff?: number };
-export type HomeKey = 'students' | 'staff' | 'emis' | 'site' | 'tools' | 'settings';
+export type HomeKey = 'students' | 'staff' | 'emis' | 'site' | 'tools' | 'settings' | 'archive';
 
 const today = () => {
   try {
@@ -57,6 +57,19 @@ export function HomeScreen(props: { school?: string; counts: HomeCounts; emisOk:
         <Tile icon="bank-outline" tone={colors.navy} soft={colors.goldSoft} title="EMIS" desc="النظام الرسمي" onPress={() => props.onGo('emis')} />
         <Tile icon="web" tone={colors.orange} soft={colors.orangeSoft} title="موقع الطلاب" desc="استمارات التسجيل" onPress={() => props.onGo('site')} />
       </View>
+
+      <Pressable onPress={() => props.onGo('archive')} style={({ pressed }) => [styles.wide, pressed && { opacity: 0.8 }]}>
+        <View style={[styles.ic, { backgroundColor: colors.goldSoft }]}>
+          <Icon name="archive-arrow-down-outline" size={22} color={colors.gold} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <T bold style={{ fontSize: 14.5, color: colors.text }}>
+            أرشفة الاستمارات
+          </T>
+          <T style={{ fontSize: 12, color: colors.muted }}>استمارات EMIS للطلاب والموظفين — PDF و Word</T>
+        </View>
+        <Icon name="chevron-left" size={20} color={colors.track} />
+      </Pressable>
 
       <Pressable onPress={() => props.onGo('tools')} style={({ pressed }) => [styles.wide, pressed && { opacity: 0.8 }]}>
         <View style={[styles.ic, { backgroundColor: colors.purpleSoft }]}>

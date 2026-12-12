@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.58.0
+// @version      8.59.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -4060,6 +4060,46 @@
           out({ ok: true, data: after, image: imageData ? await readImage(u) : undefined, hasImage: !!u });
         } catch (e) {
           out({ ok: false, error: (e && e.message) || String(e) });
+        }
+      })();
+      return true;
+    };
+
+    /* (v8.59) أرشفة الاستمارات: قراءة ملفات مجموعة من الطلاب أو الموظفين من EMIS (4 في كل مرة)
+       الصورة تُضمَّن فقط عندما يكون العدد صغيراً (شعبة أو الموظفون) */
+    let archStop = false;
+    window.__emisArchiveStop = () => { archStop = true; return true; };
+    window.__emisArchive = (kind, ids, photos) => {
+      (async () => {
+        const out = o => gmSet('emis_arch_v1', JSON.stringify({ kind, ...o, t: Date.now() }));
+        try {
+          archStop = false;
+          const staff = kind === 'staff';
+          const list = (ids || []).map(Number).filter(x => x > 0);
+          out({ running: true, done: 0, total: list.length });
+          const names = ['Gender', 'IdentificationType', 'بلد الولادة', 'بلد الإصدار', 'لغة', 'فصيلة الدم', 'الديانة', 'الحالة الاجتماعية', staff ? 'نوع الوظيفة' : 'حالة الاقتصادية', ...(staff ? ['تحصیل الدراسي'] : [])];
+          const opts = {};
+          for (const n of names) opts[n] = await optMap(n);
+          const recs = {}, images = {}, failed = [];
+          let k = 0, done = 0, last = 0;
+          const worker = async () => {
+            while (k < list.length && !archStop) {
+              const id = list[k++];
+              try {
+                const d = unwrap(await emisApi((staff ? '/employee/getemployee/' : '/student/getstudent/') + id));
+                if (!d || d.id == null) throw new Error('x');
+                recs[id] = d;
+                if (photos) { const im = await readImage(imgUrlOf(d)); if (im) images[id] = im; }
+              } catch { failed.push(id); }
+              done++;
+              if (Date.now() - last > 700) { last = Date.now(); out({ running: true, done, total: list.length }); }
+            }
+          };
+          await Promise.all([worker(), worker(), worker(), worker()]);
+          if (archStop) return out({ running: false, error: 'أُوقفت القراءة' });
+          out({ running: false, done, total: list.length, recs, opts, images, failed });
+        } catch (e) {
+          out({ running: false, error: (e && e.message) || String(e) });
         }
       })();
       return true;
