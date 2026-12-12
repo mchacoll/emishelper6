@@ -5,7 +5,7 @@ import { colors, ROW, themed } from './theme';
 import { Icon, type IconName, T } from './ui';
 
 export type HomeCounts = { students?: number; teachers?: number; staff?: number; syncedAt?: number };
-export type HomeKey = 'students' | 'teachers' | 'staff' | 'emis' | 'site' | 'tools' | 'settings' | 'archive';
+export type HomeKey = 'students' | 'teachers' | 'staff' | 'emis' | 'site' | 'tools' | 'settings' | 'archive' | 'services';
 export type SyncStep = 'wait' | 'run' | 'ok' | 'err';
 /** (v8.61) خطوات المزامنة الشاملة — قائمة مفتوحة تُضاف لها خطوات جديدة مستقبلاً */
 export type SyncItem = { key: string; label: string; st: SyncStep; note?: string };
@@ -98,6 +98,22 @@ export function HomeScreen(props: {
         <Count n={n(c.staff)} label="موظف" color={colors.green} />
       </View>
 
+      {/* (v8.62) كل صفحات EMIS بمكان واحد */}
+      <Pressable onPress={() => props.onGo('services')} style={({ pressed }) => [styles.svc, pressed && { opacity: 0.9 }]}>
+        <View style={styles.svcIc}>
+          <Icon name="view-grid-plus" size={26} color="#fff" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <T bold style={{ color: '#fff', fontSize: 16 }}>
+            خدمات EMIS
+          </T>
+          <T style={{ color: 'rgba(255,255,255,0.85)', fontSize: 12 }} numberOfLines={1}>
+            الغيابات · الانتقالات · التقارير · الدرجات · البطاقة المدرسية…
+          </T>
+        </View>
+        <Icon name="chevron-left" size={22} color="#fff" />
+      </Pressable>
+
       <T bold style={styles.secT}>
         الإدارة
       </T>
@@ -178,6 +194,8 @@ function Tile(props: { icon: IconName; color: string; soft: string; title: strin
 
 const styles = themed(() =>
   StyleSheet.create({
+    svc: { flexDirection: ROW, alignItems: 'center', gap: 12, marginHorizontal: 16, marginTop: 16, padding: 14, borderRadius: 20, backgroundColor: colors.gold, shadowColor: colors.gold, shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 5 },
+    svcIc: { width: 46, height: 46, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
     hero: { backgroundColor: colors.header, paddingHorizontal: 18, paddingTop: 8, paddingBottom: 66, borderBottomLeftRadius: 34, borderBottomRightRadius: 34, overflow: 'hidden' },
     blob: { position: 'absolute', width: 230, height: 230, borderRadius: 115, backgroundColor: 'rgba(255,255,255,0.08)', left: -70, top: -60 },
     hb: { width: 42, height: 42, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },

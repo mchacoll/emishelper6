@@ -21,6 +21,7 @@ import { gradeSheetDocxBase64, SHEET_TITLE, type SheetKind, sheetGrades } from '
 import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
+import { ServicesScreen, type EmisPage, type ServicesState } from './src/ServicesScreen';
 import { HomeScreen, type HomeCounts, type HomeKey, type SyncState, type SyncStep } from './src/HomeScreen';
 import { archSelection, ArchiveScreen, type ArchiveState, type ArchPerson, PHOTO_LIMIT } from './src/ArchiveScreen';
 import { formsDocxBase64, formsHtml, type FormPerson } from './src/emisForms';
@@ -80,7 +81,9 @@ const K_SEND = 'emis_send_req_v1';
 const K_UPD = 'emis_upd_req_v1';
 const K_BACKUP = 'emis_backup_before_edit_v1';
 const K_AUDIT = 'emis_audit_v1';
-const K_FORM_STYLE = 'app_form_style_v2'; // (v8.59) ألوان استمارات الأرشفة
+const K_FORM_STYLE = 'app_form_style_v2';
+const K_SERVICES = 'app_emis_services_v1'; // (v8.62) قائمة صفحات EMIS المتاحة للحساب (أسماء ومسارات فقط)
+const K_FAVS = 'app_emis_favs_v1'; // (v8.62) الخدمات المفضلة // (v8.59) ألوان استمارات الأرشفة
 const K_HOME_APP = 'app_home_counts_v1'; // (v8.58) أرقام الصفحة الرئيسية (أعداد فقط)
 const K_CACHE_APP = 'emis_cache_app_v1'; // (v8.34) نسخة بيانات EMIS لكل مدرسة في الهاتف
 const CACHE_MAX_AGE = 6 * 3600 * 1000;
@@ -160,7 +163,25 @@ function Main() {
       })
       .catch(() => {});
   }, []);
-  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' = showSettings ? 'settings' : arch.visible ? 'archive' : peopleOn ? 'people' : showTools ? 'tools' : showHome ? 'home' : 'web';
+  // (v8.62) خدمات EMIS
+  const [services, setServices] = useState<ServicesState>({ visible: false, loading: false, items: [] });
+  const [favs, setFavs] = useState<string[]>([]);
+  const [emisTitle, setEmisTitle] = useState('');
+  const emisFromServices = useRef(false);
+  const menuTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' | 'services' = showSettings
+    ? 'settings'
+    : arch.visible
+      ? 'archive'
+      : peopleOn
+        ? 'people'
+        : services.visible
+          ? 'services'
+          : showTools
+            ? 'tools'
+            : showHome
+              ? 'home'
+              : 'web';
   const pageRef = useRef(page);
   pageRef.current = page;
   const [sheetPick, setSheetPick] = useState<{ kind: SheetKind; options: { key: string; label: string; count: number }[]; rows: RosterRow[] } | null>(null);
@@ -341,9 +362,9 @@ function Main() {
       return false;
     }
     lastCheck.current = Date.now();
-    // (v8.21) نوافذ التحديث تظهر لمالك التطبيق فقط (وضع المالك)؛ المستخدمون الآخرون لا يُزعَجون
+    // (v8.62) نافذة تحديث التطبيق تظهر لكل المستخدمين؛ تنبيه تحديث السكربت للمالك فقط (يُحدَّث بصمت عند الآخرين)
     const owner = settingsRef.current.owner;
-    if (m.versionCode > installedBuild() && (owner || manual)) {
+    if (m.versionCode > installedBuild()) {
       setUpdate(m);
       setPendingUpdate(m);
       return true;
@@ -885,6 +906,7 @@ function Main() {
             if (m.k === 'emis_save_v1') return void (str && onSaveResult(str));
             if (m.k === 'emis_arch_v1') return void (str && onArch(str));
             if (m.k === 'emis_syncrec_v1') return void (str && onSyncRec(str));
+            if (m.k === 'emis_menu_v1') return void (str && onMenu(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
           }
@@ -926,6 +948,11 @@ function Main() {
           return true;
         }
         if (pageRef.current === 'home') return false;
+        if (pageRef.current === 'services') {
+          setServices(x => ({ ...x, visible: false }));
+          setShowHome(true);
+          return true;
+        }
         if (pageRef.current === 'tools') setShowHome(true);
         setShowTools(false);
         setShowSettings(false);
@@ -934,6 +961,11 @@ function Main() {
       const p = activeRef.current;
       if (p === 'excel') {
         setActive('site');
+        return true;
+      }
+      // (v8.62) صفحة فُتحت من «خدمات EMIS»: الرجوع إلى الخدمات
+      if (p === 'emis' && emisFromServices.current) {
+        backToServices();
         return true;
       }
       if (canBack.current[p]) {
@@ -2186,6 +2218,60 @@ function Main() {
 
   const split = false; // (v8.24) حُذف «عرض الشاشتين معاً»
 
+  /* (v8.62) خدمات EMIS: القائمة من EMIS نفسه حسب صلاحيات الحساب */
+  useEffect(() => {
+    AsyncStorage.multiGet([K_SERVICES, K_FAVS])
+      .then(([[, a], [, b]]) => {
+        if (a) setServices(x => ({ ...x, items: JSON.parse(a) }));
+        if (b) setFavs(JSON.parse(b));
+      })
+      .catch(() => {});
+  }, []);
+  const loadMenu = () => {
+    setServices(x => ({ ...x, loading: true, error: undefined }));
+    if (menuTimer.current) clearTimeout(menuTimer.current);
+    menuTimer.current = setTimeout(() => setServices(x => (x.loading ? { ...x, loading: false, error: 'EMIS لا يرد — افتح EMIS وسجّل الدخول ثم اضغط تحديث' } : x)), 20000);
+    emisRef.current?.injectJavaScript('window.__emisMenu&&window.__emisMenu();true;');
+  };
+  const onMenu = (raw: string) => {
+    let r: { error?: string; items?: EmisPage[] };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (menuTimer.current) clearTimeout(menuTimer.current);
+    if (r.error || !r.items?.length) return setServices(x => ({ ...x, loading: false, error: r.error || 'لم تُقرأ أي خدمة — افتح EMIS وسجّل الدخول' }));
+    setServices(x => ({ ...x, loading: false, error: undefined, items: r.items!, t: Date.now() }));
+    AsyncStorage.setItem(K_SERVICES, JSON.stringify(r.items)).catch(() => {});
+  };
+  const openServices = () => {
+    setShowSettings(false);
+    setShowTools(false);
+    setServices(x => ({ ...x, visible: true }));
+    loadMenu();
+  };
+  const toggleFav = (path: string) =>
+    setFavs(f => {
+      const n = f.includes(path) ? f.filter(x => x !== path) : [...f, path];
+      AsyncStorage.setItem(K_FAVS, JSON.stringify(n)).catch(() => {});
+      toast(f.includes(path) ? 'أُزيلت من المفضلة' : 'أُضيفت إلى المفضلة');
+      return n;
+    });
+  const openEmisPage = (p: EmisPage) => {
+    emisFromServices.current = true;
+    setEmisTitle(p.title.replace(/ی/g, 'ي').replace(/أدخال/g, 'إدخال'));
+    setServices(x => ({ ...x, visible: false }));
+    setShowHome(false);
+    setActive('emis');
+    emisRef.current?.injectJavaScript(`window.__emisGo?window.__emisGo(${JSON.stringify(p.path)}):(location.href=${JSON.stringify(p.path)});true;`);
+  };
+  const backToServices = () => {
+    emisFromServices.current = false;
+    setEmisTitle('');
+    setServices(x => ({ ...x, visible: true }));
+  };
+
   /* (v8.58) التنقل بين الصفحات الرئيسية (الشريط السفلي والصفحة الرئيسية) */
   const goHome = (k: HomeKey | 'home') => {
     const hideAll = () => {
@@ -2193,6 +2279,7 @@ function Main() {
       setShowSettings(false);
       setPeople(p => (p.visible ? { ...p, visible: false, one: undefined } : p));
       setArch(a => (a.visible && !a.running ? { ...a, visible: false } : a));
+      setServices(x => (x.visible ? { ...x, visible: false } : x));
     };
     if (k === 'settings') return setShowSettings(true);
     hideAll();
@@ -2205,6 +2292,9 @@ function Main() {
     if (k === 'teachers') return openPeople('staff', 'teachers');
     if (k === 'staff') return openPeople('staff', 'admins');
     if (k === 'archive') return openArchive();
+    if (k === 'services') return openServices();
+    emisFromServices.current = false;
+    setEmisTitle('');
     setShowHome(false);
     if (k === 'emis' && emisStale.current) {
       emisStale.current = false;
@@ -2268,10 +2358,18 @@ function Main() {
       {/* (v8.51) الرأس: الشعار والاسم واسم المدرسة وحالة EMIS */}
       {page === 'web' ? (
       <View style={styles.header}>
-        <Pressable onPress={() => goHome('home')} style={styles.logo} accessibilityLabel="الرئيسية">
+        <Pressable onPress={() => (emisTitle && active === 'emis' ? backToServices() : goHome('home'))} style={styles.logo} accessibilityLabel="رجوع">
           <Icon name="arrow-right" size={22} color="#fff" />
         </Pressable>
         {/* (v8.60) التبديل بين موقع الطلاب و EMIS */}
+        {emisTitle && active === 'emis' ? (
+          <View style={{ flex: 1 }}>
+            <T bold style={{ color: '#fff', fontSize: 15.5 }} numberOfLines={1}>
+              {emisTitle}
+            </T>
+            <T style={{ color: 'rgba(255,255,255,0.7)', fontSize: 11 }}>خدمات EMIS</T>
+          </View>
+        ) : (
         <View style={styles.seg}>
           {(['site', 'emis'] as const).map(k => {
             const on = (active === 'emis') === (k === 'emis');
@@ -2285,6 +2383,7 @@ function Main() {
             );
           })}
         </View>
+        )}
         {page === 'web' ? (
           <IconButton
             icon="refresh"
@@ -2317,6 +2416,18 @@ function Main() {
         {showTools ? (
           <View style={[styles.stacked, { zIndex: 20, elevation: 20, backgroundColor: colors.bg }]}>
             <ToolsScreen inline visible onClose={() => goHome('home')} onTool={onTool} opsCount={ops.length} recOn={recOn} backRef={toolsBack} />
+          </View>
+        ) : null}
+        {services.visible ? (
+          <View style={[styles.stacked, { zIndex: 20.3, elevation: 20.3, backgroundColor: colors.bg }]}>
+            <ServicesScreen
+              state={services}
+              favs={favs}
+              onToggleFav={toggleFav}
+              onBack={() => goHome('home')}
+              onRefresh={loadMenu}
+              onOpen={openEmisPage}
+            />
           </View>
         ) : null}
         {people.visible ? (

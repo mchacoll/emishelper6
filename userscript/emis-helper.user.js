@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.61.0
+// @version      8.62.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -4106,6 +4106,80 @@
           out({ running: false, error: (e && e.message) || String(e) });
         }
       })();
+      return true;
+    };
+
+    /* (v8.62) قائمة صفحات EMIS المتاحة للمستخدم المسجّل: تُقرأ من موجّه صفحة EMIS نفسه (المسارات والأسماء العربية
+       والصلاحيات حسب أدوار الحساب) — لا تُقرأ بيانات أشخاص */
+    const vueApp = () => {
+      const el = document.querySelector('#app');
+      if (el && el.__vue_app__) return el.__vue_app__;
+      for (const e of document.querySelectorAll('body > *')) if (e.__vue_app__) return e.__vue_app__;
+      return null;
+    };
+    window.__emisMenu = () => {
+      const out = o => gmSet('emis_menu_v1', JSON.stringify({ ...o, t: Date.now() }));
+      try {
+        const app = vueApp();
+        if (!app) return out({ error: 'افتح EMIS وسجّل الدخول أولاً' }), true;
+        const gp = app.config.globalProperties;
+        const router = gp.$router;
+        const tr = k => { try { const v = gp.$t ? gp.$t(k) : k; return typeof v === 'string' ? v : k; } catch { return k; } };
+        let user = null;
+        try { (gp.$pinia && gp.$pinia._s || new Map()).forEach(st => { if (!user && st && st.user && Array.isArray(st.user.roles)) user = st.user; }); } catch { /* ignore */ }
+        const roles = (user && user.roles) || [];
+        if (!user) return out({ error: 'سجّل الدخول في EMIS أولاً' }), true;
+        const m = location.pathname.match(/schools\/(\d+)/);
+        let schoolId = m ? m[1] : '';
+        if (!schoolId) { try { const e = (user.entities || [])[0]; if (e && (e.schoolId || e.id)) schoolId = String(e.schoolId || e.id); } catch { /* ignore */ } }
+        const all = router.getRoutes();
+        const byPath = new Map();
+        all.forEach(r => byPath.set(r.path.replace(/\/$/, ''), r));
+        const ancestors = r => {
+          const res = [];
+          const segs = r.path.replace(/\/$/, '').split('/');
+          for (let i = segs.length - 1; i > 1; i--) { const x = byPath.get(segs.slice(0, i).join('/')); if (x) res.push(x); }
+          return res;
+        };
+        const roleOk = r => { const a = r.meta && r.meta.allowedRoles; return !(Array.isArray(a) && a.length && !a.some(x => roles.includes(x))); };
+        const ok = r => {
+          const mt = r.meta || {};
+          if (!mt.title || mt.showInNav === false || mt.disabled) return false;
+          if (/^\/(auth|404|administration)|login|password|two-factor|unauthorized|not-found|\/type\/\d+$|^\/centers$|\/management\/(add|deactivated)$|^\/centers\/schools\/management/i.test(r.path)) return false;
+          if (!roleOk(r) || !ancestors(r).every(roleOk)) return false;
+          if ((r.path.match(/:\w+/g) || []).some(x => x !== ':schoolId')) return false;
+          if (r.path.includes(':schoolId') && !schoolId) return false;
+          return true;
+        };
+        const cand = [];
+        all.filter(ok).forEach(r => {
+          const path = r.path.replace(':schoolId', schoolId).replace(/\/$/, '') || '/';
+          const a = ancestors(r).find(x => x.meta && x.meta.title);
+          cand.push({ path, raw: r.path, name: String(r.name || ''), title: tr(r.meta.title), icon: String(r.meta.icon || ''), parent: a ? tr(a.meta.title) : '', order: Number(r.meta.order) || 0 });
+        });
+        // صفحات المدرسة أولاً، ونحذف نسختها العامة المكررة
+        const schoolBase = schoolId ? cand.filter(c => c.raw.includes(':schoolId')).map(c => c.raw.split(':schoolId')[1]) : [];
+        let list = cand.filter(c => c.raw.includes(':schoolId') || !schoolBase.includes(c.raw.replace(/\/$/, '')));
+        // الصفحات الحاوية (لها صفحات تحتها مباشرة) تُحذف، وتبقى صفحاتها
+        list = list.filter(c => !list.some(o => o.path.startsWith(c.path + '/') && o.path.slice(c.path.length + 1).indexOf('/') < 0) && c.path !== '/centers/schools/' + schoolId);
+        // نفس الاسم مرتين (نسخة قديمة وجديدة من نفس الصفحة): تبقى الجديدة
+        list.sort((x, y) => (x.path.includes('ghyabat') ? 1 : 0) - (y.path.includes('ghyabat') ? 1 : 0));
+        const seenT = new Set();
+        const seenP = new Set();
+        const items = list.filter(c => !seenP.has(c.path) && !!seenP.add(c.path)).filter(c => { const k = c.title.replace(/[یي]/g, 'ي').replace(/\s+/g, ' ').trim(); if (seenT.has(k)) return false; seenT.add(k); return true; }).map(({ raw, ...c }) => c);
+        out({ items, roles, schoolId, school: (user.entities && user.entities[0] && user.entities[0].name) || '' });
+      } catch (e) {
+        out({ error: (e && e.message) || String(e) });
+      }
+      return true;
+    };
+    // فتح صفحة EMIS مباشرة (بدون إعادة تحميل)
+    window.__emisGo = path => {
+      try {
+        const app = vueApp();
+        if (app) { app.config.globalProperties.$router.push(String(path)); return true; }
+      } catch { /* ignore */ }
+      location.href = String(path);
       return true;
     };
 
