@@ -1,6 +1,7 @@
 /* (v8.38) استمارة «قائمة أسماء تلاميذ الصف السادس الابتدائي المشاركين في الامتحانات العامة» (Word)
    تُملأ في الملف الرسمي نفسه من بيانات EMIS؛ وما ليس في EMIS يبقى فارغاً */
 import { base64, x, zipStored } from './docx';
+import { acYears } from './official';
 import { FORM6_PARTS, FORM6_ROW } from './form6.generated';
 import { arCompare, type RosterRow, type NameMode, studentName } from './roster';
 
@@ -79,7 +80,9 @@ export function form6DocxBase64(rows: RosterRow[], school: string, mode: NameMod
             .replace('{{BOYS}}', run(' ' + boys, 22))
             .replace('{{GIRLS}}', run(' ' + girls, 22))
             .replace('{{TOTAL}}', run(' ' + list.length, 22))
-            .replace('{{ROWS}}', rowsXml),
+            .replace('{{ROWS}}', rowsXml)
+            .replace('{{Y1}}', String(acYears()[0]))
+            .replace('{{Y2}}', String(acYears()[1])),
         }
       : p,
   );

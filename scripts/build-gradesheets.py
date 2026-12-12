@@ -70,6 +70,9 @@ def sub_text(xml, old, new, count=1):
 # ---- الخامس والسادس: الرأس فيه اسم المدرسة «ميثم التمار الابتدائية» والصف «السادس أ»
 def h56(x):
     x = sub_text(x, 'ميثم التمار الابتدائية                              ', '{{SCHOOL}}')
+    # (v8.53) السنة الدراسية تلقائياً
+    x = sub_text(x, '      للعام الدراسي  2026 ', '      للعام الدراسي  {{Y1}} ')
+    x = sub_text(x, '2027   ', '{{Y2}}   ')
     x = sub_text(x, 'السادس أ', '{{CLASS}}')
     return x
 f56 = build('assets/templates/grades56-monthly.docx', 1, 1, {'word/header1.xml': h56})
@@ -77,6 +80,10 @@ f56 = build('assets/templates/grades56-monthly.docx', 1, 1, {'word/header1.xml':
 # ---- الصفوف الأولية: النقاط تحت «إدارة مدرسة» و«الصف والشعبة»، و«المشتركون:» في التذييل
 def h14(x):
     x = sub_text(x, '......', '{{SCHOOL}}')
+    # (v8.53) «للسنة الدراسية / 20.. / 20..» تلقائياً
+    assert len(re.findall(r'<w:t(?: [^>]*)?>20</w:t>', x)) == 2
+    x = sub_text(x, '20', '{{Y1}}')
+    x = sub_text(x, '20', '{{Y2}}')
     x = sub_text(x, '.', '')
     x = sub_text(x, '..........         ', '         ')
     x = sub_text(x, '     ......................              ', '     {{CLASS}}              ')
@@ -92,6 +99,9 @@ def hwj(x):
     x = sub_text(x, 'والشعبة :', 'والشعبة : {{CLASS}}', 3)
     x = sub_text(x, 'الصف والشعبة :', 'الصف والشعبة : {{CLASS}}', 1)
     x = sub_text(x, 'المشتركون:   ', 'المشتركون: {{COUNT}}  ', 1)
+    # (v8.53) السنة الدراسية تلقائياً
+    x = sub_text(x, ' 202 -202    ', ' {{Y1}} - {{Y2}}    ', 1)
+    x = sub_text(x, ' السنة 202 - 202', ' السنة {{Y1}} - {{Y2}}', 1)
     return x
 fwj = build('assets/templates/grades14-wijdan.docx', 2, 2, {'word/document.xml': hwj})
 # الصفوف الإضافية (أكثر من 45): رقم التسلسل يُكتب من التطبيق

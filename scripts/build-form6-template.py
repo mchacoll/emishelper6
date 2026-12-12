@@ -70,6 +70,16 @@ first_empty = t2.index(rows2[1]); last_end = t2.index(rows2[-1]) + len(rows2[-1]
 t2n = t2[:first_empty] + '{{ROWS}}' + t2[last_end:]
 
 doc2 = doc[:a] + t1n + doc[b:a2] + t2n + doc[b2:]
+# (v8.53) «للعام الدراسي 2026/ 2027» تلقائياً
+m = re.search(r'<w:p[ >](?:(?!</w:p>).)*?للعام الدراسي 202</w:t>.*?</w:p>', doc2, re.S)
+assert m
+ps = m.group(0)
+pn = ps.replace('للعام الدراسي 202</w:t>', 'للعام الدراسي {{Y1}}</w:t>', 1)
+pn = re.sub(r'(<w:t(?: [^>]*)?>)6(</w:t>)', r'\1\2', pn, count=1)
+pn = re.sub(r'(<w:t(?: [^>]*)?>)/ 202(</w:t>)', r'\1/ {{Y2}}\2', pn, count=1)
+pn = re.sub(r'(<w:t(?: [^>]*)?>)7(</w:t>)', r'\1\2', pn, count=1)
+assert pn.count('{{Y1}}') == 1 and pn.count('{{Y2}}') == 1
+doc2 = doc2.replace(ps, pn, 1)
 parts['word/document.xml'] = doc2
 order = [n for n in z.namelist() if not n.endswith('/')]
 with open(OUT, 'w', encoding='utf8') as f:

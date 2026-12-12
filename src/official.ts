@@ -3,10 +3,13 @@
 export const esc = (s: string) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** العام الدراسي: يبدأ في أيلول */
-export const acYear = (d = new Date()) => {
+export const acYears = (d = new Date()): [number, number] => {
   const y = d.getFullYear();
-  return d.getMonth() >= 8 ? `${y} - ${y + 1}` : `${y - 1} - ${y}`;
+  return d.getMonth() >= 8 ? [y, y + 1] : [y - 1, y];
 };
+export const acYear = (d = new Date()) => acYears(d).join(' - ');
+/** بالأرقام العربية الهندية (٢٠٢٦ - ٢٠٢٧) */
+export const acYearAr = (d = new Date()) => acYear(d).replace(/\d/g, c => '٠١٢٣٤٥٦٧٨٩'[Number(c)]);
 export const todayText = (d = new Date()) => `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 
 /** رأس الصفحة الرسمي (HTML) */

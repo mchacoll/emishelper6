@@ -3,6 +3,7 @@
    - «سجل درجات الصفوف الأولية» للأول إلى الرابع
    الملف الأصلي نفسه؛ يُكتب اسم المدرسة والصف والشعبة وأسماء التلاميذ الثلاثية (أبجدياً)، والدرجات تبقى فارغة */
 import { base64, x, zipStored } from './docx';
+import { acYears } from './official';
 import { SHEET_14, SHEET_56, SHEET_WJ, type SheetTpl } from './gradesheets.generated';
 import { arCompare, type NameMode, type RosterRow, studentName } from './roster';
 
@@ -43,6 +44,8 @@ export function gradeSheetDocxBase64(kind: SheetKind, rows: RosterRow[], school:
         .split('{{CLASS}}')
         .join(x(classTitle || ''))
         .replace('{{COUNT}}', String(names.length));
+    // (v8.53) السنة الدراسية تلقائياً
+    if (d.includes('{{Y1}}')) d = d.split('{{Y1}}').join(String(acYears()[0])).split('{{Y2}}').join(String(acYears()[1]));
     return { name: p.name, data: d };
   });
   return base64(zipStored(parts));

@@ -6,6 +6,7 @@
 import * as XLSX from 'xlsx';
 
 import { base64, utf8, x } from './docx';
+import { acYearAr } from './official';
 import { QEED_LOGO_B64, QEED_LOGO_NAME, QEED_LOGO_REL, QEED_PAGE, QEED_PARTS } from './qeed.generated';
 import { arCompare, arKey, type NameMode, type RosterRow, studentName } from './roster';
 
@@ -216,6 +217,7 @@ export function qeedDocxBase64(
     if (!pick.has(r.id)) return;
     const m = rep.matches.get(r.id);
     let p = QEED_PAGE.replace('{{SCHOOL}}', x(school || (variant === 'azadi' ? 'متوسطة ئازادي للبنين' : '')))
+      .replace('{{YEAR}}', acYearAr())
       .replace('{{PAGE}}', String(i + 1))
       .replace('{{NAME}}', x(studentName(r, mode)))
       .replace('{{DOB}}', x(dobText(r.dob)))
