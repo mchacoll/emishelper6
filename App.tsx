@@ -21,7 +21,7 @@ import { rosterDocxBase64, statsDocxBase64 } from './src/docx';
 import { statsHtml } from './src/official';
 import { form6DocxBase64, sixthGrade } from './src/form6';
 import { gradeSheetDocxBase64, SHEET_TITLE, type SheetKind, sheetGrades } from './src/gradesheets';
-import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
+import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedLogo, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
 import { ServicesScreen, type EmisPage, type ServicesState } from './src/ServicesScreen';
@@ -78,6 +78,7 @@ const K_EXCEL_APP = 'app_excel_v1';
 const K_OPS_APP = 'app_ops_v1'; // سجل العمليات
 const K_QEED_STYLE = 'app_qeed_style_v1'; // (v8.49) لون الكتابة والخط العريض في سجل الدرجات
 const K_QEED_APP = 'app_qeed_v1'; // (v8.47) أرقام القيد لكل مدرسة (من ملفات المدرسة، في الهاتف فقط)
+const K_QEED_LOGO = 'app_qeed_logo_v1'; // (v8.85) شعار المدرسة لسجل الدرجات العام — لكل مدرسة، في الهاتف فقط
 // مفاتيح السكربت
 const K_DATA = 'emis_student_v2';
 const K_CMD = 'emis_cmd_v2';
@@ -2048,12 +2049,22 @@ function Main() {
       /* ignore */
     }
   };
+  const qeedLogoLoad = async (id: number): Promise<QeedLogo | undefined> => {
+    try {
+      const all = JSON.parse((await AsyncStorage.getItem(K_QEED_LOGO)) || '{}') || {};
+      const v = all[String(id)];
+      return v && v.b64 ? { b64: v.b64, png: !!v.png } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const openQeed = (variant: QeedVariant) => {
-    setQeed(q => ({ visible: true, variant, loading: true, rows: [], entries: [], busy: false, style: q.style }));
+    setQeed(q => ({ visible: true, variant, loading: true, rows: [], entries: [], busy: false, style: q.style, logo: undefined }));
     whereThen(async id => {
       qeedSchool.current = id;
       const entries = id > 0 ? await qeedLoad(id) : [];
-      setQeed(q => ({ ...q, entries }));
+      const logo = variant === 'generic' && id > 0 ? await qeedLogoLoad(id) : undefined;
+      setQeed(q => ({ ...q, entries, logo }));
       withEmisData({
         onDone: res =>
           setQeed(q => (res.error ? { ...q, loading: false, error: res.error } : { ...q, loading: false, error: undefined, rows: res.rows || [] })),
@@ -2103,6 +2114,63 @@ function Main() {
         },
       },
     ]);
+  const qeedLogoSave = async (id: number, logo?: QeedLogo) => {
+    try {
+      const all = JSON.parse((await AsyncStorage.getItem(K_QEED_LOGO)) || '{}') || {};
+      if (logo && logo.b64) all[String(id)] = logo;
+      else delete all[String(id)];
+      await AsyncStorage.setItem(K_QEED_LOGO, JSON.stringify(all));
+    } catch {
+      /* ignore */
+    }
+  };
+  const pickQeedLogo = async () => {
+    if (qeedSchool.current <= 0) return void Alert.alert('شعار المدرسة', 'افتح «إدارة الطلاب» للمدرسة في EMIS أولاً حتى يُحفظ الشعار لمدرستك');
+    try {
+      const res = await DocumentPicker.getDocumentAsync({ type: ['image/png', 'image/jpeg'], copyToCacheDirectory: true });
+      if (res.canceled || !res.assets?.[0]) return;
+      const f = res.assets[0];
+      const b64 = await FileSystem.readAsStringAsync(f.uri, { encoding: FileSystem.EncodingType.Base64 });
+      if (!b64) return void Alert.alert('الشعار', 'تعذّرت قراءة الصورة');
+      if (b64.length > 2_000_000) return void Alert.alert('الشعار كبير', 'اختر صورة شعار أصغر (أقل من ١٫٥ ميغابايت) حتى لا يكبر ملف السجل.');
+      // كشف النوع من بداية الترميز (PNG يبدأ iVBOR ، JPEG يبدأ /9j/)
+      const png = b64.startsWith('iVBOR') || /\.png$/i.test(f.name || '');
+      const logo: QeedLogo = { b64, png };
+      await qeedLogoSave(qeedSchool.current, logo);
+      setQeed(q => ({ ...q, logo }));
+      toast('تم رفع شعار المدرسة');
+    } catch (e) {
+      Alert.alert('تعذّر رفع الشعار', (e as Error)?.message || '');
+    }
+  };
+  const clearQeedLogo = () => {
+    qeedLogoSave(qeedSchool.current, undefined);
+    setQeed(q => ({ ...q, logo: undefined }));
+  };
+  /* معاينة: صفحة واحدة (أول طالب) بالشكل الحقيقي قبل إنشاء السجل كاملاً */
+  const previewQeed = () => {
+    const q = qeed;
+    const all = q.rows.filter(r => !r.failed);
+    const grade0 = orderGrade(all);
+    if (!grade0.length) return void Alert.alert('معاينة', 'لا يوجد طلاب بعد — افتح المدرسة في EMIS أولاً');
+    const grade = orderGrade(all.filter(r => r.gk === grade0[0].gk));
+    const pick = new Set([grade[0].id]);
+    const rep = matchQeed(grade, all, q.entries);
+    setQeed(x => ({ ...x, busy: true }));
+    setTimeout(async () => {
+      try {
+        const school = q.variant === 'azadi' ? 'متوسطة ئازادي للبنين' : roster.school || '';
+        const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, r => [r.stage, r.room].filter(Boolean).join(' / '), q.style, settingsRef.current.nameMode || '4', q.logo);
+        const uri = (FileSystem.cacheDirectory || '') + 'معاينة سجل الدرجات.docx';
+        await FileSystem.writeAsStringAsync(uri, b64, { encoding: FileSystem.EncodingType.Base64 });
+        setQeed(x => ({ ...x, busy: false }));
+        await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: 'معاينة سجل الدرجات' });
+      } catch (e) {
+        setQeed(x => ({ ...x, busy: false }));
+        Alert.alert('تعذّرت المعاينة', (e as Error)?.message || '');
+      }
+    }, 80);
+  };
   const makeQeed = (gk: string, rk: string | null) => {
     const q = qeed;
     const all = q.rows.filter(r => !r.failed);
@@ -2118,7 +2186,7 @@ function Main() {
     setTimeout(async () => {
       try {
         const school = q.variant === 'azadi' ? 'متوسطة ئازادي للبنين' : roster.school || '';
-        const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, r => [r.stage, r.room].filter(Boolean).join(' / '), q.style, settingsRef.current.nameMode || '4');
+        const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, r => [r.stage, r.room].filter(Boolean).join(' / '), q.style, settingsRef.current.nameMode || '4', q.logo);
         const fname = ('سجل الدرجات - ' + title).replace(/[\\/:*?"<>|]+/g, ' ');
         const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
         await FileSystem.writeAsStringAsync(uri, b64, { encoding: FileSystem.EncodingType.Base64 });
@@ -3522,6 +3590,9 @@ function Main() {
         onImport={importQeed}
         onClear={clearQeed}
         onMake={makeQeed}
+        onPickLogo={pickQeedLogo}
+        onClearLogo={clearQeedLogo}
+        onPreview={previewQeed}
         onStyle={st => {
           setQeed(q => ({ ...q, style: st }));
           AsyncStorage.setItem(K_QEED_STYLE, JSON.stringify(st)).catch(() => {});

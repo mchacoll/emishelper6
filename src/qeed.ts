@@ -190,6 +190,8 @@ const PAGE_BREAK = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" 
  * pick = الطلاب المطلوب طباعتهم (شعبة واحدة أو الصف كله)
  */
 export type QeedStyle = { color: string; bold: boolean };
+/** شعار المدرسة المرفوع (اختياري) للنسخة العامة — يوضع في نفس مكان شعار ئازادي */
+export type QeedLogo = { b64: string; png?: boolean };
 export const QEED_COLORS: { hex: string; label: string }[] = [
   { hex: '000000', label: 'أسود' },
   { hex: '1F3A93', label: 'أزرق' },
@@ -209,7 +211,18 @@ export function qeedDocxBase64(
   classOf: (r: RosterRow) => string,
   style: QeedStyle = { color: '000000', bold: true },
   mode: NameMode = '4',
+  logo?: QeedLogo | null,
 ): string {
+  // شعار يُدمج: ئازادي شعارها المدمج، والعامة شعار المدرسة المرفوع إن وُجد
+  const useLogo =
+    variant === 'azadi'
+      ? { b64: QEED_LOGO_B64, name: QEED_LOGO_NAME, rel: QEED_LOGO_REL }
+      : logo && logo.b64
+        ? (() => {
+            const ext = logo.png ? 'png' : 'jpg';
+            return { b64: logo.b64, name: QEED_LOGO_NAME.replace(/\.jpg$/, '.' + ext), rel: QEED_LOGO_REL.replace(/\.jpg"/, '.' + ext + '"') };
+          })()
+        : null;
   const pages: string[] = [];
   const B = style.bold ? '<w:b/><w:bCs/>' : '<w:b w:val="false"/><w:bCs w:val="false"/>';
   const C = /^[0-9A-F]{6}$/i.test(style.color) && style.color !== '000000' ? `<w:color w:val="${style.color}"/>` : '';
@@ -227,17 +240,21 @@ export function qeedDocxBase64(
       .replace('{{DOCPR}}', String(pages.length + 1))
       .split('{{B}}{{C}}')
       .join(B + C);
-    if (variant === 'generic') p = p.replace(/<w:r><w:drawing>[\s\S]*?<\/w:drawing><\/w:r>/, '');
+    // بلا شعار: تُحذف صورة الشعار من الصفحة. مع شعار (مدمج أو مرفوع): تبقى
+    if (!useLogo) p = p.replace(/<w:r><w:drawing>[\s\S]*?<\/w:drawing><\/w:r>/, '');
     pages.push(p);
   });
   const cfb = XLSX.CFB.utils.cfb_new();
   for (const part of QEED_PARTS) {
     let d = part.data;
     if (part.name === 'word/document.xml') d = d.replace('{{PAGES}}', pages.join(PAGE_BREAK));
-    if (part.name === 'word/_rels/document.xml.rels' && variant === 'generic') d = d.replace(QEED_LOGO_REL, '');
+    if (part.name === 'word/_rels/document.xml.rels') {
+      if (!useLogo) d = d.replace(QEED_LOGO_REL, '');
+      else if (useLogo.rel !== QEED_LOGO_REL) d = d.replace(QEED_LOGO_REL, useLogo.rel);
+    }
     XLSX.CFB.utils.cfb_add(cfb, part.name, utf8(d));
   }
-  if (variant === 'azadi') XLSX.CFB.utils.cfb_add(cfb, QEED_LOGO_NAME, fromB64(QEED_LOGO_B64));
+  if (useLogo) XLSX.CFB.utils.cfb_add(cfb, useLogo.name, fromB64(useLogo.b64));
   const zip = XLSX.CFB.write(cfb, { fileType: 'zip', type: 'array', compression: true }) as ArrayLike<number>;
   return base64(zip instanceof Uint8Array ? zip : Uint8Array.from(zip));
 }

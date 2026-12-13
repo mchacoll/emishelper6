@@ -1,5 +1,5 @@
 /* (v8.47) شاشة «سجل الدرجات — المتوسطة والثانوية»: ملفات رقم القيد + اختيار الصف والشعبة + كشف الاختلاف */
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { QEED_COLORS, type QeedEntry, type QeedStyle, type QeedVariant } from './qeed';
@@ -17,6 +17,7 @@ export type QeedState = {
   entries: QeedEntry[];
   busy: boolean;
   style: QeedStyle;
+  logo?: { b64: string; png?: boolean };
   report?: { title: string; text: string; counts: { name: number; room: number; noQeed: number; notInEmis: number } };
 };
 
@@ -27,6 +28,9 @@ export function QeedScreen(props: {
   onClear: () => void;
   onMake: (gk: string, rk: string | null) => void;
   onShareReport: () => void;
+  onPickLogo: () => void;
+  onClearLogo: () => void;
+  onPreview: () => void;
   onStyle: (s: QeedStyle) => void;
   nameMode: NameMode;
   onNameMode: (m: NameMode) => void;
@@ -69,6 +73,32 @@ export function QeedScreen(props: {
             </View>
           </Card>
 
+          {s.variant === 'generic' ? (
+            <>
+              <SectionTitle>شعار المدرسة (اختياري)</SectionTitle>
+              <Card style={{ padding: 12, gap: 8 }}>
+                <View style={{ flexDirection: ROW, alignItems: 'center', gap: 12 }}>
+                  {s.logo?.b64 ? (
+                    <Image source={{ uri: `data:image/${s.logo.png ? 'png' : 'jpeg'};base64,${s.logo.b64}` }} style={styles.logo} resizeMode="contain" />
+                  ) : (
+                    <View style={[styles.logo, styles.logoEmpty]}>
+                      <Icon name="image-plus" size={26} color={colors.muted} />
+                    </View>
+                  )}
+                  <View style={{ flex: 1, gap: 6 }}>
+                    <T style={{ fontSize: 12, color: colors.muted, lineHeight: 18 }}>
+                      {s.logo?.b64 ? 'يظهر الشعار في أعلى وسط كل صفحة (نفس مكان شعار ئازادي).' : 'ارفع شعار مدرستك ليظهر في أعلى وسط كل صفحة. يُفضَّل شعار مربّع (PNG أو JPG). يبقى في هاتفك فقط.'}
+                    </T>
+                    <View style={{ flexDirection: ROW, gap: 8 }}>
+                      <Button kind="primary" icon="upload" label={s.logo?.b64 ? 'تغيير الشعار' : 'رفع شعار'} onPress={props.onPickLogo} disabled={s.busy} compact style={{ flex: 1 }} />
+                      {s.logo?.b64 ? <Button kind="soft" icon="delete-outline" label="إزالة" onPress={props.onClearLogo} disabled={s.busy} compact /> : null}
+                    </View>
+                  </View>
+                </View>
+              </Card>
+            </>
+          ) : null}
+
           <SectionTitle>شكل الكتابة</SectionTitle>
           <Card style={{ padding: 12, gap: 10 }}>
             <NameModePicker value={props.nameMode} onChange={props.onNameMode} />
@@ -92,6 +122,8 @@ export function QeedScreen(props: {
               <T style={{ fontSize: 14, color: '#' + s.style.color, fontWeight: s.style.bold ? '800' : '400' }}>اسم الطالب : احمد محمد علي حسين</T>
             </View>
           </Card>
+
+          <Button kind="soft" icon="file-eye-outline" label="معاينة صفحة (أول طالب) قبل الحفظ" onPress={props.onPreview} disabled={s.busy || s.loading || !rows.length} />
 
           <SectionTitle>اختر الصف والشعبة (من EMIS)</SectionTitle>
           {s.loading ? (
@@ -178,5 +210,7 @@ const styles = themed(() =>
     dot: { width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
     preview: { padding: 10, borderRadius: radius.md, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border },
     reportBox: { marginTop: 4, padding: 10, borderRadius: radius.md, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border },
+    logo: { width: 64, height: 64, borderRadius: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border },
+    logoEmpty: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
   }),
 );
