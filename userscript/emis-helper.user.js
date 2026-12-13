@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.66.0
+// @version      8.67.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -4094,6 +4094,25 @@
       if (pid) apiCache[ck] = pid;
       return pid;
     }
+    let placeCache = null;
+    async function placeList() {
+      if (placeCache) return placeCache;
+      let nodes = unwrap(apiCache.tree || (apiCache.tree = await emisApi('/CountryStructure/getcountrystructure')));
+      nodes = Array.isArray(nodes) ? nodes : [];
+      const ch = n => { const r = n.children ?? n.items ?? n.subItems ?? n.childs; return Array.isArray(r) ? r : []; };
+      const flat = [];
+      const walk = (list, path, d) => {
+        for (const x of list) {
+          const t = clean(oTxt(x));
+          const p = d === 0 && /العراق/.test(t) ? [] : [...path, t];
+          if (p.length) flat.push([String(oVal(x)), p.join(' / ')]);
+          walk(ch(x), p, d + 1);
+        }
+      };
+      walk(nodes, [], 0);
+      placeCache = flat;
+      return flat;
+    }
     window.__emisAddOne = (kind, rec, imageData, roomKey) => {
       (async () => {
         const out = o => gmSet('emis_add_v1', JSON.stringify({ kind, ...o, t: Date.now() }));
@@ -4117,7 +4136,7 @@
           const iraq = (await pickTxt('بلد الولادة', 'العراق')) || 'العراق';
           const iraqIss = (await pickTxt('بلد الإصدار', 'العراق')) || 'Iraq';
           const arabic = (await pickTxt('لغة', 'العربية')) || 'العربية';
-          const place = await schoolPlaceId(sid, staff);
+          const place = Number(getPath(r, 'address.countryStructureId')) || (await schoolPlaceId(sid, staff));
           if (!place) throw new Error('لم أجد مكان السكن من سجلات المدرسة — أضف الشخص من صفحة EMIS');
           let imageUrl = '';
           if (imageData) {
@@ -4381,7 +4400,14 @@
           if (kind === 'staff') names.push('نوع الوظيفة', 'تحصیل الدراسي', 'الإختصاص');
           else names.push('حالة الاقتصادية');
           await Promise.all(names.map(async n => { opts[n] = await optMap(n); })); // (v8.65) معاً
-          if (!id) return out({ opts });
+          // (v8.67) المكان كما في EMIS: المحافظة / القضاء / الناحية (للاختيار مع البحث)
+          try { opts._place = await placeList(); } catch { /* ignore */ }
+          if (!id) {
+            let place = null;
+            const sm = location.pathname.match(/schools\/(\d+)/);
+            if (sm) { try { place = await schoolPlaceId(+sm[1], kind === 'staff'); } catch { /* ignore */ } }
+            return out({ opts, place });
+          }
           const u = imgUrlOf(data);
           out({ data, opts, image: await readImage(u), hasImage: !!u });
         } catch (e) {

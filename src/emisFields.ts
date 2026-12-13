@@ -82,6 +82,7 @@ export const STAFF_SECTIONS: Section[] = [
       f('جهة الاتصال للطوارئ', 'emergencyContactName'),
       f('صلة جهة الطوارئ', 'emergencyContactRelationship'),
       f('رقم هاتف الطوارئ', 'emergencyContactPhoneNumber', 'phone'),
+      f('المكان (المحافظة / القضاء / الناحية)', 'address.countryStructureId', { list: '_place' }, true),
       f('المدينة / القرية', 'address.town', 'text', true),
       f('الحي', 'address.area', 'text', true),
       f('المحلة', 'address.quarter'),
@@ -130,6 +131,7 @@ export const STUDENT_SECTIONS: Section[] = [
   {
     title: 'رابعاً: معلومات السكن',
     fields: [
+      f('المكان (المحافظة / القضاء / الناحية)', 'address.countryStructureId', { list: '_place' }, true),
       f('المدينة / القرية', 'address.town', 'text', true),
       f('الحي', 'address.area', 'text', true),
       f('المحلة', 'address.quarter'),

@@ -73,7 +73,7 @@ const AV: [string, string][] = [
 const SEC_SHORT = ['الاسم والنسب', 'الهوية', 'الدراسة', 'السكن'];
 /** (v8.66) الإضافة: الحقول التي لا يقبل EMIS الإضافة بدونها */
 const ROOM_FIELD: FieldSpec = { label: 'الصف والشعبة', get: ['_room'], ed: { list: '_room' }, important: true };
-const NEW_REQUIRED = new Set(['_room', 'name', 'fatherName', 'grandFatherName', 'dateOfBirth', 'identification.idNumber', 'gender', 'employmentType', 'employeeCategory', 'jobDesignation', 'initiateDate', 'educationLevel']);
+const NEW_REQUIRED = new Set(['_room', 'address.countryStructureId', 'name', 'fatherName', 'grandFatherName', 'dateOfBirth', 'identification.idNumber', 'gender', 'employmentType', 'employeeCategory', 'jobDesignation', 'initiateDate', 'educationLevel']);
 const SEC_SHORT_STAFF = ['الاسم والنسب', 'الهوية', 'الوظيفة', 'السكن والاتصال'];
 
 function BackBtn({ onPress }: { onPress: () => void }) {
@@ -360,8 +360,31 @@ function Profile(props: {
   const dataRef = useRef(o.data);
   dataRef.current = o.data;
   const onTextFs = useCallback((fs: FieldSpec, v: string) => setEdits(e => ({ ...e, [editPath(dataRef.current, fs)]: v })), []);
-  const onPickFs = useCallback((fs: FieldSpec) => setPick(fs), []);
+  const onPickFs = useCallback((fs: FieldSpec) => (fs.ed === 'date' ? setDatePick(fs) : setPick(fs)), []);
+  // (v8.67) «التالي» في لوحة المفاتيح: ينتقل للحقل التالي مباشرة (كتابة ← تركيز، قائمة أو تاريخ ← تُفتح)
+  const [datePick, setDatePick] = useState<FieldSpec | null>(null);
+  const inputs = useRef(new Map<string, TextInput | null>());
+  const order = useRef<{ fs: FieldSpec; list: boolean }[]>([]);
+  const reg = useCallback((fs: FieldSpec, r: TextInput | null) => void inputs.current.set(fs.label, r), []);
+  const onNext = useCallback((fs: FieldSpec) => {
+    const i = order.current.findIndex(x => x.fs.label === fs.label);
+    const nx = order.current[i + 1];
+    if (!nx) return void inputs.current.get(fs.label)?.blur();
+    if (nx.fs.ed === 'date' || nx.list) inputs.current.get(fs.label)?.blur();
+    if (nx.fs.ed === 'date') return void setTimeout(() => setDatePick(nx.fs), 250);
+    if (nx.list) return void setTimeout(() => setPick(nx.fs), 250);
+    inputs.current.get(nx.fs.label)?.focus();
+  }, []);
   const shownImage = img || o.image;
+  order.current = editing
+    ? sections.flatMap(x => x.fields).flatMap(fs => {
+        if (fs.ed === 'ro' || fs.ed === 'bool') return [];
+        const n = o.data ? fieldOptions(o.data, fs, opts, edits) : null;
+        if (fs.ed === 'classification' && !n?.length) return [];
+        if (fs.get[0] === 'address.countryStructureId' && !n) return [];
+        return [{ fs, list: !!n }];
+      })
+    : [];
   const cancel = () => {
     setEdits({});
     setImg(null);
@@ -474,6 +497,8 @@ function Profile(props: {
                       optN={fieldOptions(o.data, fs, opts, edits)?.length ?? null}
                       onPick={onPickFs}
                       onText={onTextFs}
+                      onNext={onNext}
+                      reg={reg}
                     />
                   ))}
                 </View>
@@ -521,6 +546,20 @@ function Profile(props: {
           const p = editPath(o.data, fs);
           // تغيير نوع التوظيف يفرغ التصنيف (كما في EMIS)
           setEdits(e => ({ ...e, [p]: v, ...(p === 'employmentType' && v !== rawValue(o.data, fs, e) ? { classification: '' } : {}) }));
+          if (isNew && v) onNext(fs);
+        }}
+      />
+      <DateSheet
+        fs={datePick}
+        value={datePick && o.data ? rawValue(o.data, datePick, edits) : ''}
+        staff={props.kind === 'staff'}
+        onClose={() => setDatePick(null)}
+        onPick={v => {
+          const fs = datePick;
+          setDatePick(null);
+          if (!fs) return;
+          onTextFs(fs, v);
+          if (isNew) onNext(fs);
         }}
       />
     </View>
@@ -538,9 +577,12 @@ const FieldRow = memo(function FieldRow(props: {
   optN: number | null; // عدد خيارات القائمة (null = حقل كتابة)
   onPick: (fs: FieldSpec) => void;
   onText: (fs: FieldSpec, v: string) => void;
+  onNext: (fs: FieldSpec) => void;
+  reg: (fs: FieldSpec, r: TextInput | null) => void;
 }) {
   const { fs } = props;
-  const ro = fs.ed === 'ro' || (fs.ed === 'classification' && !props.optN);
+  // المكان يُختار من شجرة EMIS فقط (لا يُكتب رقمه يدوياً)
+  const ro = fs.ed === 'ro' || (fs.ed === 'classification' && !props.optN) || (fs.get[0] === 'address.countryStructureId' && props.optN == null);
   const ed = props.editing && !ro;
   const border = props.error ? colors.red : props.changed ? colors.gold : 'transparent';
   let body;
@@ -559,16 +601,31 @@ const FieldRow = memo(function FieldRow(props: {
         <Icon name="chevron-down" size={20} color={colors.muted} />
       </Pressable>
     );
+  } else if (fs.ed === 'date') {
+    // (v8.67) التاريخ بالتقويم
+    body = (
+      <Pressable onPress={() => props.onPick(fs)} style={[styles.box, { borderColor: border }, props.changed && { backgroundColor: colors.card }]}>
+        <Icon name="calendar-month" size={19} color={colors.navy} />
+        <T bold style={{ flex: 1, fontSize: 15, color: props.raw ? colors.text : colors.muted, textAlign: TEXT_START, marginHorizontal: 8 }}>
+          {props.raw || 'اختر التاريخ…'}
+        </T>
+        <Icon name="chevron-down" size={20} color={colors.muted} />
+      </Pressable>
+    );
   } else {
-    const kb = fs.ed === 'phone' || fs.ed === 'num' || fs.ed === 'year' ? 'number-pad' : fs.ed === 'date' ? 'numbers-and-punctuation' : 'default';
+    const kb = fs.ed === 'phone' || fs.ed === 'num' || fs.ed === 'year' ? 'number-pad' : 'default';
     body = (
       <View style={[styles.box, { borderColor: border }, props.changed && { backgroundColor: colors.card }]}>
         <TextInput
           value={props.raw}
           onChangeText={v => props.onText(fs, v)}
+          ref={r => props.reg(fs, r)}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => props.onNext(fs)}
           keyboardType={kb}
           maxLength={fs.ed === 'phone' ? 11 : undefined}
-          placeholder={fs.ed === 'date' ? '2014-06-01' : fs.ed === 'year' ? '2010' : fs.ed === 'phone' ? '07xxxxxxxxx' : ''}
+          placeholder={fs.ed === 'year' ? '2010' : fs.ed === 'phone' ? '07xxxxxxxxx' : ''}
           placeholderTextColor={colors.track}
           style={styles.input2}
         />
@@ -592,6 +649,91 @@ const FieldRow = memo(function FieldRow(props: {
   );
 });
 
+/** (v8.67) تقويم سهل: السنة ثم الشهر ثم اليوم */
+const MONTHS = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];
+function DateSheet(props: { fs: FieldSpec | null; value: string; staff: boolean; onClose: () => void; onPick: (v: string) => void }) {
+  const now = new Date();
+  const birth = /ولادة|تولد/.test(props.fs?.label || '');
+  const def = birth ? (props.staff ? 1985 : now.getFullYear() - 13) : now.getFullYear();
+  const [y, setY] = useState(def);
+  const [m, setM] = useState(1);
+  const [d, setD] = useState(1);
+  useEffect(() => {
+    const mm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(props.value || '');
+    setY(mm ? +mm[1] : def);
+    setM(mm ? +mm[2] : 1);
+    setD(mm ? +mm[3] : 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.fs]);
+  const years = useMemo(() => Array.from({ length: now.getFullYear() - 1939 }, (_, i) => now.getFullYear() - i), [now.getFullYear()]);
+  const days = new Date(y, m, 0).getDate();
+  const yl = useRef<FlatList<number>>(null);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return (
+    <Modal visible={!!props.fs} transparent animationType="slide" onRequestClose={props.onClose}>
+      <Pressable style={styles.dim} onPress={props.onClose}>
+        <Pressable style={[styles.sheet, { maxHeight: '88%' }]} onPress={() => {}}>
+          <SafeAreaView edges={['bottom']} style={{ gap: 10 }}>
+            <View style={styles.grab} />
+            <View style={{ flexDirection: ROW, alignItems: 'center' }}>
+              <T bold style={{ flex: 1, fontSize: 16, color: colors.text }}>
+                {props.fs?.label}
+              </T>
+              <T bold style={{ fontSize: 17, color: colors.navy }}>
+                {`${y}-${p2(m)}-${p2(Math.min(d, days))}`}
+              </T>
+            </View>
+            <T style={{ fontSize: 12, color: colors.muted }}>السنة</T>
+            <FlatList
+              ref={yl}
+              horizontal
+              inverted
+              data={years}
+              keyExtractor={x => String(x)}
+              showsHorizontalScrollIndicator={false}
+              getItemLayout={(_, i) => ({ length: 70, offset: 70 * i, index: i })}
+              initialScrollIndex={Math.max(0, years.indexOf(y) - 2)}
+              renderItem={({ item }) => (
+                <Pressable onPress={() => setY(item)} style={[styles.dChip, { width: 64, marginHorizontal: 3 }, item === y && styles.dOn]}>
+                  <T bold={item === y} style={{ fontSize: 15, color: item === y ? '#fff' : colors.text }}>
+                    {item}
+                  </T>
+                </Pressable>
+              )}
+            />
+            <T style={{ fontSize: 12, color: colors.muted }}>الشهر</T>
+            <View style={{ flexDirection: ROW, flexWrap: 'wrap', gap: 6 }}>
+              {MONTHS.map((t, i) => (
+                <Pressable key={t} onPress={() => setM(i + 1)} style={[styles.dChip, { width: '23.5%' }, m === i + 1 && styles.dOn]}>
+                  <T bold={m === i + 1} style={{ fontSize: 12, color: m === i + 1 ? '#fff' : colors.text }} numberOfLines={1}>
+                    {i + 1} · {t}
+                  </T>
+                </Pressable>
+              ))}
+            </View>
+            <T style={{ fontSize: 12, color: colors.muted }}>اليوم</T>
+            <View style={{ flexDirection: ROW, flexWrap: 'wrap', gap: 5 }}>
+              {Array.from({ length: days }, (_, i) => i + 1).map(n => (
+                <Pressable key={n} onPress={() => setD(n)} style={[styles.dChip, { width: '12.6%', paddingVertical: 8 }, Math.min(d, days) === n && styles.dOn]}>
+                  <T bold={Math.min(d, days) === n} style={{ fontSize: 13.5, color: Math.min(d, days) === n ? '#fff' : colors.text }}>
+                    {n}
+                  </T>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable onPress={() => props.onPick(`${y}-${p2(m)}-${p2(Math.min(d, days))}`)} style={styles.dOk}>
+              <Icon name="check" size={18} color="#fff" />
+              <T bold style={{ color: '#fff', fontSize: 15 }}>
+                تم
+              </T>
+            </Pressable>
+          </SafeAreaView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
 function OptionSheet(props: { fs: FieldSpec | null; options: [string, string][]; value: string; onClose: () => void; onPick: (v: string) => void }) {
   const [q, setQ] = useState('');
   useEffect(() => setQ(''), [props.fs]);
@@ -613,22 +755,30 @@ function OptionSheet(props: { fs: FieldSpec | null; options: [string, string][];
                 <TextInput value={q} onChangeText={setQ} placeholder="بحث…" placeholderTextColor={colors.muted} style={styles.input} />
               </View>
             ) : null}
-            <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
-              {list.map(([k, t]) => (
-                <Pressable key={k} onPress={() => props.onPick(k)} style={[styles.opt, k === props.value && { backgroundColor: colors.indigoSoft }]}>
+            {/* (v8.67) قائمة سريعة (المكان فيه مئات الخيارات) */}
+            <FlatList
+              data={list}
+              keyExtractor={([k]) => k}
+              keyboardShouldPersistTaps="handled"
+              style={{ flexShrink: 1 }}
+              initialNumToRender={20}
+              renderItem={({ item: [k, t] }) => (
+                <Pressable onPress={() => props.onPick(k)} style={[styles.opt, k === props.value && { backgroundColor: colors.indigoSoft }]}>
                   <T bold={k === props.value} style={{ flex: 1, fontSize: 15, color: k === props.value ? colors.navy : colors.text }}>
                     {t}
                   </T>
                   {k === props.value ? <Icon name="check" size={20} color={colors.navy} /> : null}
                 </Pressable>
-              ))}
-              {props.fs?.ed !== 'bool' && props.value ? (
-                <Pressable onPress={() => props.onPick('')} style={styles.opt}>
-                  <Icon name="close-circle" size={18} color={colors.red} />
-                  <T style={{ flex: 1, fontSize: 14.5, color: colors.red, marginHorizontal: 8 }}>حذف القيمة</T>
-                </Pressable>
-              ) : null}
-            </ScrollView>
+              )}
+              ListFooterComponent={
+                props.fs?.ed !== 'bool' && props.value ? (
+                  <Pressable onPress={() => props.onPick('')} style={styles.opt}>
+                    <Icon name="close-circle" size={18} color={colors.red} />
+                    <T style={{ flex: 1, fontSize: 14.5, color: colors.red, marginHorizontal: 8 }}>حذف القيمة</T>
+                  </Pressable>
+                ) : null
+              }
+            />
           </SafeAreaView>
         </Pressable>
       </Pressable>
@@ -662,6 +812,9 @@ const styles = themed(() =>
     dim: { flex: 1, backgroundColor: 'rgba(15,13,36,0.5)', justifyContent: 'flex-end' },
     sheet: { backgroundColor: colors.card, borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 16, paddingTop: 10, maxHeight: '75%' },
     grab: { width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: 'center', marginBottom: 6 },
+    dChip: { alignItems: 'center', justifyContent: 'center', paddingVertical: 9, borderRadius: 12, backgroundColor: colors.bg },
+    dOn: { backgroundColor: colors.navy },
+    dOk: { flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.navy, borderRadius: 14, paddingVertical: 12, marginTop: 4 },
     opt: { flexDirection: ROW, alignItems: 'center', paddingVertical: 13, paddingHorizontal: 12, borderRadius: 12 },
   }),
 );

@@ -53,10 +53,11 @@ export function HomeScreen(props: {
       <View style={styles.hero}>
         <View style={styles.blob} />
         <View style={{ flexDirection: ROW, alignItems: 'center', gap: 10 }}>
+          {/* (v8.67) رأس أقصر: اسم المدرسة في نفس السطر */}
           <View style={{ flex: 1 }}>
-            <T style={{ color: 'rgba(255,255,255,0.8)', fontSize: 12.5 }}>{greet()}</T>
-            <T bold style={{ color: '#fff', fontSize: 20 }}>
-              بوابة EMIS
+            <T style={{ color: 'rgba(255,255,255,0.8)', fontSize: 12 }}>{greet()} · بوابة EMIS</T>
+            <T bold style={{ color: '#fff', fontSize: 18 }} numberOfLines={1}>
+              {props.school || 'افتح المدرسة في EMIS ليظهر اسمها'}
             </T>
           </View>
           <Pressable onPress={() => props.onGo('settings')} style={styles.hb} accessibilityLabel="الإعدادات">
@@ -64,18 +65,12 @@ export function HomeScreen(props: {
             {props.updateBadge ? <View style={styles.dot} /> : null}
           </Pressable>
         </View>
-        <View style={{ flexDirection: ROW, alignItems: 'center', gap: 6, marginTop: 14 }}>
-          <Icon name="school" size={15} color="rgba(255,255,255,0.85)" />
-          <T style={{ color: 'rgba(255,255,255,0.9)', fontSize: 13.5, flexShrink: 1 }} numberOfLines={1}>
-            {props.school || 'افتح المدرسة في EMIS ليظهر اسمها'}
-          </T>
-        </View>
         {s.running ? (
-          <View style={{ flexDirection: ROW, gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+          <View style={{ flexDirection: ROW, gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
             {s.steps.map(step)}
           </View>
         ) : (
-          <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8, marginTop: 12 }}>
+          <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8, marginTop: 10 }}>
             <View style={styles.conn}>
               <View style={[styles.connDot, { backgroundColor: props.emisOk ? '#7CF5C4' : '#FFB4A3' }]} />
               <T style={{ color: '#fff', fontSize: 12 }}>{props.emisOk ? 'متصل بـ EMIS' : 'غير متصل'}</T>
@@ -208,7 +203,7 @@ const styles = themed(() =>
     tFill: { height: '100%', backgroundColor: colors.green, borderRadius: 3 },
     svc: { flexDirection: ROW, alignItems: 'center', gap: 12, marginHorizontal: 16, marginTop: 16, padding: 14, borderRadius: 20, backgroundColor: colors.orange, shadowColor: colors.orange, shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 5 },
     svcIc: { width: 46, height: 46, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
-    hero: { backgroundColor: colors.header, paddingHorizontal: 18, paddingTop: 8, paddingBottom: 66, borderBottomLeftRadius: 34, borderBottomRightRadius: 34, overflow: 'hidden' },
+    hero: { backgroundColor: colors.header, paddingHorizontal: 18, paddingTop: 6, paddingBottom: 40, borderBottomLeftRadius: 34, borderBottomRightRadius: 34, overflow: 'hidden' },
     blob: { position: 'absolute', width: 230, height: 230, borderRadius: 115, backgroundColor: 'rgba(255,255,255,0.08)', left: -70, top: -60 },
     hb: { width: 42, height: 42, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
     dot: { position: 'absolute', top: 8, right: 8, width: 9, height: 9, borderRadius: 5, backgroundColor: '#FF7A59', borderWidth: 1.5, borderColor: '#fff' },
@@ -216,7 +211,7 @@ const styles = themed(() =>
     connDot: { width: 7, height: 7, borderRadius: 4 },
     syncBtn: { flexDirection: ROW, alignItems: 'center', gap: 5, backgroundColor: '#fff', borderRadius: 13, paddingHorizontal: 13, paddingVertical: 8 },
     step: { flexDirection: ROW, alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 },
-    stats: { flexDirection: ROW, marginTop: -50, marginHorizontal: 16, backgroundColor: colors.card, borderRadius: 22, paddingVertical: 16, shadowColor: colors.shadow, shadowOpacity: 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 8 },
+    stats: { flexDirection: ROW, marginTop: -28, marginHorizontal: 16, backgroundColor: colors.card, borderRadius: 22, paddingVertical: 10, shadowColor: colors.shadow, shadowOpacity: 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 8 },
     sep: { width: 1, backgroundColor: colors.border },
     secT: { fontSize: 15, color: colors.text, marginHorizontal: 18, marginTop: 18, marginBottom: 10 },
     grid: { flexDirection: ROW, flexWrap: 'wrap', gap: 10, paddingHorizontal: 16 },

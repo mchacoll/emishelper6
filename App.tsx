@@ -1559,7 +1559,7 @@ function Main() {
     emisRef.current?.injectJavaScript(`window.__emisGetOne&&window.__emisGetOne(${JSON.stringify(kind)},${Number(id)});true;`);
   };
   const onOne = (raw: string) => {
-    let r: { id?: number; error?: string; data?: unknown; opts?: Record<string, [string, string][]>; image?: string; hasImage?: boolean };
+    let r: { id?: number; error?: string; data?: unknown; opts?: Record<string, [string, string][]>; image?: string; hasImage?: boolean; place?: number };
     try {
       r = JSON.parse(raw);
     } catch {
@@ -1567,7 +1567,23 @@ function Main() {
     }
     setPeople(p =>
       p.one && p.one.id === r.id
-        ? { ...p, one: { ...p.one, loading: false, error: r.error, data: r.data ? withStatus(r.data) : p.one.data, opts: r.opts || p.one.opts, image: r.image, hasImage: r.hasImage } }
+        ? {
+            ...p,
+            one: {
+              ...p.one,
+              loading: false,
+              error: r.error,
+              // (v8.67) الإضافة: المكان الافتراضي = مكان المدرسة (يمكن تغييره)
+              data: r.data
+                ? withStatus(r.data)
+                : p.one.isNew && r.place
+                  ? { ...(p.one.data as Record<string, unknown>), address: { ...((p.one.data as { address?: object })?.address || {}), countryStructureId: String(r.place) } }
+                  : p.one.data,
+              opts: r.opts || p.one.opts,
+              image: r.image,
+              hasImage: r.hasImage,
+            },
+          }
         : p,
     );
   };
