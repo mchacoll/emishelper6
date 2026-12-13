@@ -34,6 +34,8 @@ export function HomeScreen(props: {
   onSync: () => void;
   today?: TodayAtt | null;
   onGo: (k: HomeKey) => void;
+  queue?: { n: number; err: number };
+  onQueue?: () => void;
 }) {
   const c = props.counts;
   const n = (v?: number) => (v == null ? '—' : String(v));
@@ -98,6 +100,16 @@ export function HomeScreen(props: {
         <Count n={n(c.staff)} label="موظف" color={colors.green} />
       </View>
 
+      {/* (v8.77) طابور الإرسال إلى EMIS */}
+      {props.queue?.n ? (
+        <Pressable onPress={props.onQueue} style={({ pressed }) => [styles.queue, props.queue!.err ? { backgroundColor: colors.redSoft, borderColor: colors.red } : null, pressed && { opacity: 0.85 }]}>
+          <Icon name={props.queue.err ? 'alert-circle' : 'cloud-upload-outline'} size={19} color={props.queue.err ? colors.red : colors.navy} />
+          <T bold style={{ flex: 1, fontSize: 13.5, color: props.queue.err ? colors.red : colors.navy }}>
+            {props.queue.err ? `${props.queue.err} تعديل لم يُرسل إلى EMIS — اضغط للتفاصيل` : `${props.queue.n} تعديل يُرسل إلى EMIS في الخلفية`}
+          </T>
+          <Icon name="chevron-left" size={18} color={colors.muted} />
+        </Pressable>
+      ) : null}
       {/* (v8.65) موقع الطلاب و EMIS والأدوات: أيقونات ملونة كبيرة في الأعلى */}
       <View style={[styles.grid, { marginTop: 16 }]}>
         <BigTile icon="web" color={colors.pink} title="موقع الطلاب" sub="الاستمارات" onPress={() => props.onGo('site')} />
@@ -211,6 +223,7 @@ const styles = themed(() =>
     dot: { position: 'absolute', top: 8, right: 8, width: 9, height: 9, borderRadius: 5, backgroundColor: '#FF7A59', borderWidth: 1.5, borderColor: '#fff' },
     conn: { flexDirection: ROW, alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 },
     connDot: { width: 7, height: 7, borderRadius: 4 },
+    queue: { flexDirection: ROW, alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 12, backgroundColor: colors.card, borderRadius: 14, borderWidth: 1, borderColor: colors.navySoft, paddingHorizontal: 12, paddingVertical: 11, zIndex: 2 },
     syncBtn: { flexDirection: ROW, alignItems: 'center', gap: 5, backgroundColor: '#fff', borderRadius: 13, paddingHorizontal: 13, paddingVertical: 8 },
     step: { flexDirection: ROW, alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 },
     stats: { flexDirection: ROW, marginTop: -28, marginHorizontal: 16, backgroundColor: colors.card, borderRadius: 22, paddingVertical: 10, shadowColor: colors.shadow, shadowOpacity: 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 8 },

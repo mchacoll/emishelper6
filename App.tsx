@@ -11,6 +11,7 @@ import { ActivityIndicator, Alert, AppState, BackHandler, Pressable, Share, Styl
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { installGlobalHandler, SafeBoundary } from './src/SafeBoundary';
 import { AppLock } from './src/AppLock';
+import { type QueueItem, QueueSheet } from './src/QueueSheet';
 import AsyncStorage, { open as vaultOpen, seal as vaultSeal, warmVault } from './src/vault';
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 
@@ -97,6 +98,7 @@ const K_ATT_CLASSES = 'app_att_classes_v1'; // (v8.63) الصفوف والشعب
 const K_SNAP = 'app_sync_snap_v1'; // (v8.63) لقطة المزامنة السابقة للمقارنة (داخل الهاتف فقط)
 const K_DIFF = 'app_sync_diff_v1'; // (v8.63) التغييرات منذ المزامنة السابقة // (v8.59) ألوان استمارات الأرشفة
 const K_HOME_APP = 'app_home_counts_v1'; // (v8.58) أرقام الصفحة الرئيسية (أعداد فقط)
+const K_QUEUE = 'app_send_queue_v1'; // (v8.77) طابور الإرسال إلى EMIS (مشفّر في الهاتف)
 const K_CACHE_APP = 'emis_cache_app_v1'; // (v8.34) نسخة بيانات EMIS لكل مدرسة في الهاتف
 const CACHE_MAX_AGE = 6 * 3600 * 1000;
 // مفاتيح للتطبيق فقط: لا تُمرَّر بين الصفحتين
@@ -1120,6 +1122,9 @@ function Main() {
     AsyncStorage.getItem(K_CACHE_APP)
       .then(v => {
         if (v) cacheStore.current = JSON.parse(v) || {};
+        // (v8.77) قائمة الطلاب من آخر مدرسة محفوظة فوراً عند الفتح (الإحصاء والكشوف لا تنتظر مزامنة)
+        const last = Object.values(cacheStore.current).sort((a, b) => b.t - a.t)[0];
+        if (last?.rows?.length) setRoster(r => (r.rows?.length ? r : { ...r, rows: last.rows, cachedAt: last.t, school: r.school || last.school }));
       })
       .catch(() => {});
   }, []);
@@ -1737,11 +1742,117 @@ function Main() {
     const kind = peopleRef.current.kind === 'staff' ? 'staff' : 'student';
     const ch: Record<string, string | boolean> = {};
     changes.forEach(c => (ch[c.path] = c.value));
-    setPeople(p => (p.one ? { ...p, one: { ...p.one, saving: true, saveError: undefined } } : p));
-    if (personTimer.current) clearTimeout(personTimer.current);
-    personTimer.current = setTimeout(() => setPeople(p => (p.one?.saving ? { ...p, one: { ...p.one, saving: false, saveError: 'EMIS لا يرد — تحقق من EMIS قبل إعادة المحاولة' } } : p)), 90000);
-    emisRef.current?.injectJavaScript(`window.__emisSaveOne&&window.__emisSaveOne(${JSON.stringify(kind)},${Number(one.id)},${JSON.stringify(ch)},${JSON.stringify(image || '')});true;`);
+    // (v8.77) طابور الإرسال: يُحفظ فوراً في الهاتف ويُرسل في الخلفية — لا انتظار
+    const row = peopleRef.current.rows.find(x => x.id === one.id);
+    enqueue({ kind, id: Number(one.id), name: row?.name || `#${one.id}`, changes: ch, lines: changes.map(c => ({ label: c.label, from: c.from, to: c.to })), image: image || undefined });
+    // الملف يعرض القيم الجديدة مباشرة
+    const data = applyChanges(one.data, ch);
+    setPeople(p => (p.one && p.one.id === one.id ? { ...p, one: { ...p.one, saving: false, saveError: undefined, savedAt: Date.now(), data, image: image || p.one.image } } : p));
+    toast('حُفظ — يُرسل إلى EMIS في الخلفية');
   };
+  /* ===================== (v8.77) طابور الإرسال ===================== */
+  const [queue, setQueueState] = useState<QueueItem[]>([]);
+  const queueRef = useRef<QueueItem[]>([]);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const queueCur = useRef<{ qid: string; kind: string; id: number } | null>(null);
+  const queueTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setQueue = (f: (q: QueueItem[]) => QueueItem[]) => {
+    queueRef.current = f(queueRef.current);
+    setQueueState(queueRef.current);
+    AsyncStorage.setItem(K_QUEUE, JSON.stringify(queueRef.current)).catch(() => {});
+  };
+  useEffect(() => {
+    AsyncStorage.getItem(K_QUEUE)
+      .then(v => {
+        const q: QueueItem[] = v ? JSON.parse(v) || [] : [];
+        // ما كان «يُرسل» عند إغلاق التطبيق: يُعاد بعد التأكد (قد يكون وصل EMIS)
+        queueRef.current = q.map(x => (x.st === 'send' ? { ...x, st: 'wait' as const } : x));
+        setQueueState(queueRef.current);
+      })
+      .catch(() => {});
+  }, []);
+  const applyChanges = (data: unknown, ch: Record<string, string | boolean>) => {
+    let d: Record<string, unknown>;
+    try {
+      d = JSON.parse(JSON.stringify(data || {}));
+    } catch {
+      return data;
+    }
+    Object.entries(ch).forEach(([path, v]) => {
+      const ks = path.split('.');
+      let c: Record<string, unknown> = d;
+      for (let i = 0; i < ks.length - 1; i++) {
+        if (!c[ks[i]] || typeof c[ks[i]] !== 'object') c[ks[i]] = {};
+        c = c[ks[i]] as Record<string, unknown>;
+      }
+      c[ks[ks.length - 1]] = v;
+    });
+    return d;
+  };
+  const enqueue = (it: Omit<QueueItem, 'qid' | 't' | 'tries' | 'st'>) => {
+    setQueue(q => {
+      // تعديل آخر لنفس الشخص لم يُرسل بعد: يُدمج معه (الأحدث يغلب)
+      const i = q.findIndex(x => x.kind === it.kind && x.id === it.id && x.st !== 'send');
+      if (i >= 0) {
+        const old = q[i];
+        const lines = [...old.lines.filter(l => !it.lines.some(n => n.label === l.label)), ...it.lines];
+        const merged: QueueItem = { ...old, changes: { ...old.changes, ...it.changes }, lines, image: it.image || old.image, st: 'wait', error: undefined, tries: 0, t: Date.now() };
+        return q.map((x, j) => (j === i ? merged : x));
+      }
+      return [...q, { ...it, qid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, t: Date.now(), tries: 0, st: 'wait' }];
+    });
+    setTimeout(() => pumpRef.current(), 300);
+  };
+  /** يرسل التالي في الطابور (واحداً فقط في كل مرة) */
+  const pump = () => {
+    if (queueCur.current) return;
+    const next = queueRef.current.find(x => x.st === 'wait');
+    if (!next) return;
+    whereThen(sid => {
+      if (sid <= 0 || queueCur.current) return; // EMIS غير متصل: يبقى في الطابور ويُعاد لاحقاً
+      const it = queueRef.current.find(x => x.qid === next.qid && x.st === 'wait');
+      if (!it) return;
+      queueCur.current = { qid: it.qid, kind: it.kind, id: it.id };
+      setQueue(q => q.map(x => (x.qid === it.qid ? { ...x, st: 'send', tries: x.tries + 1 } : x)));
+      if (queueTimer.current) clearTimeout(queueTimer.current);
+      queueTimer.current = setTimeout(() => queueDone(it.qid, false, 'EMIS لا يرد — تحقق في EMIS ثم أعد المحاولة'), 90000);
+      emisRef.current?.injectJavaScript(`window.__emisSaveOne&&window.__emisSaveOne(${JSON.stringify(it.kind)},${Number(it.id)},${JSON.stringify(it.changes)},${JSON.stringify(it.image || '')});true;`);
+    });
+  };
+  const pumpRef = useRef(pump);
+  pumpRef.current = pump;
+  const queueDone = (qid: string, ok: boolean, error?: string) => {
+    if (queueTimer.current) clearTimeout(queueTimer.current);
+    queueCur.current = null;
+    if (ok) setQueue(q => q.filter(x => x.qid !== qid));
+    else {
+      setQueue(q => q.map(x => (x.qid === qid ? { ...x, st: 'err', error: error || 'فشل الإرسال' } : x)));
+      const it = queueRef.current.find(x => x.qid === qid);
+      toast(`لم يُرسل تعديل ${it?.name || ''} — افتح طابور الإرسال`);
+    }
+    setTimeout(() => pumpRef.current(), 600);
+  };
+  const queueRetry = (qid?: string) => {
+    setQueue(q => q.map(x => (x.st === 'err' && (!qid || x.qid === qid) ? { ...x, st: 'wait', error: undefined } : x)));
+    setTimeout(() => pumpRef.current(), 200);
+  };
+  const queueRemove = (qid: string) =>
+    Alert.alert('حذف التعديل', 'لن يُرسل هذا التعديل إلى EMIS. متأكد؟', [
+      { text: 'إلغاء', style: 'cancel' },
+      { text: 'حذف', style: 'destructive', onPress: () => setQueue(q => q.filter(x => x.qid !== qid)) },
+    ]);
+  // يُعاد المحاولة: عند اتصال EMIS، وعند الرجوع للتطبيق، وكل دقيقة ما دام في الطابور شيء
+  useEffect(() => {
+    if (emisOk) setTimeout(() => pumpRef.current(), 1500);
+  }, [emisOk]);
+  useEffect(() => {
+    const iv = setInterval(() => queueRef.current.some(x => x.st === 'wait') && pumpRef.current(), 60000);
+    const sub = AppState.addEventListener('change', st => st === 'active' && setTimeout(() => pumpRef.current(), 2500));
+    return () => {
+      clearInterval(iv);
+      sub.remove();
+    };
+  }, []);
   const personTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSaveResult = (raw: string) => {
     let r: { id?: number; kind?: string; ok?: boolean; error?: string; data?: unknown; image?: string; hasImage?: boolean };
@@ -1750,12 +1861,16 @@ function Main() {
     } catch {
       return;
     }
-    if (personTimer.current) clearTimeout(personTimer.current);
+    const qc = queueCur.current;
+    const fromQueue = !!qc && qc.id === r.id;
+    if (fromQueue) queueDone(qc!.qid, !!r.ok, r.error);
+    else if (personTimer.current) clearTimeout(personTimer.current);
     setPeople(p => {
       if (!p.one || p.one.id !== r.id) return p;
-      if (!r.ok) return { ...p, one: { ...p.one, saving: false, saveError: r.error || 'فشل الحفظ' } };
+      if (!r.ok) return fromQueue ? p : { ...p, one: { ...p.one, saving: false, saveError: r.error || 'فشل الحفظ' } };
       const data = withStatus(r.data);
-      const one = { ...p.one, saving: false, saveError: undefined, savedAt: Date.now(), data, image: r.image || p.one.image, hasImage: r.hasImage };
+      // من الطابور: تُحدَّث القيم فقط (لا تُمسح تعديلات تكتبها الآن في نفس الملف)
+      const one = { ...p.one, saving: false, saveError: undefined, savedAt: fromQueue ? p.one.savedAt : Date.now(), data, image: r.image || p.one.image, hasImage: r.hasImage };
       const rows =
         p.kind === 'staff'
           ? p.rows.map(x => (x.id === r.id ? staffRow({ id: x.id, name: x.name, isTeacher: !!x.teacher, rec: data }) : x))
@@ -1763,7 +1878,7 @@ function Main() {
       return { ...p, rows, one };
     });
     if (r.ok) {
-      toast('تم الحفظ في EMIS');
+      toast(fromQueue ? 'وصل التعديل إلى EMIS ✓' : 'تم الحفظ في EMIS');
       // (v8.74) ما حفظته يُحدَّث في المحفوظ بالهاتف مباشرة، فلا يحتاج مزامنة
       if (r.id && r.data && typeof r.data === 'object') {
         const c = emisCache.current;
@@ -2918,6 +3033,7 @@ function Main() {
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: page === 'web' || page === 'home' || page === 'tools' || page === 'settings' ? colors.header : colors.bg }]} edges={['top']}>
       <StatusBar style={page === 'web' || page === 'home' || page === 'tools' || page === 'settings' || themeName() === 'dark' ? 'light' : 'dark'} />
+      <QueueSheet visible={queueOpen} items={queue} onClose={() => setQueueOpen(false)} onRetry={queueRetry} onRemove={queueRemove} />
 
       {/* (v8.51) الرأس: الشعار والاسم واسم المدرسة وحالة EMIS */}
       {page === 'web' ? (
@@ -2963,7 +3079,7 @@ function Main() {
         {/* (v8.51) صفحتا الأدوات والإعدادات داخل التطبيق (فوق الصفحات، تحت الشريط السفلي) */}
         {showHome ? (
           <View style={[styles.stacked, { zIndex: 19, elevation: 19, backgroundColor: colors.bg }]}>
-            <HomeScreen school={roster.school} counts={homeCounts} grades={homeGrades} emisOk={emisOk} sync={sync} onSync={syncAll} updateBadge={!!pendingUpdate} onGo={goHome} />
+            <HomeScreen queue={{ n: queue.length, err: queue.filter(x => x.st === 'err').length }} onQueue={() => setQueueOpen(true)} school={roster.school} counts={homeCounts} grades={homeGrades} emisOk={emisOk} sync={sync} onSync={syncAll} updateBadge={!!pendingUpdate} onGo={goHome} />
           </View>
         ) : null}
         {showTools ? (
