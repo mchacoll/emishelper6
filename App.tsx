@@ -10,6 +10,7 @@ import { StatusBar } from 'expo-status-bar';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, Pressable, Share, StyleSheet, ToastAndroid, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { installGlobalHandler, SafeBoundary } from './src/SafeBoundary';
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 
 import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/AuditScreen';
@@ -112,10 +113,13 @@ const toast = (t: string) => {
 };
 const fullName = (d: StudentData) => [d.name, d.father, d.grandfather, d.greatGrandfather].filter(Boolean).join(' ');
 
+installGlobalHandler();
 export default function App() {
   return (
     <SafeAreaProvider>
-      <Main />
+      <SafeBoundary>
+        <Main />
+      </SafeBoundary>
     </SafeAreaProvider>
   );
 }

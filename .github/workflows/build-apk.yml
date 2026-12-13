@@ -64,10 +64,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Embed userscript + typecheck
+      - name: Embed userscript + typecheck + lint
         run: |
           npm run embed
           npm run typecheck
+          npm run lint
 
       - name: Generate native Android project
         if: env.SCRIPT_ONLY != '1'
