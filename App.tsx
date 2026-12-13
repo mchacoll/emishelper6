@@ -68,7 +68,7 @@ const K_SETTINGS = 'app_settings_v1';
 const K_STORE = 'gm_store_v1';
 /* (v8.65) نتائج EMIS التي يستلمها التطبيق مرة واحدة (سجلات كاملة، صور، قوائم): لا تُحفظ في مخزن السكربت
    — كان حفظها يكتب ميغابايتات في الهاتف مع كل رسالة ويُحمَّل في الصفحتين عند الفتح فيُبطئ المزامنة والحفظ */
-const APP_RESULT = new Set(['emis_save_v1', 'emis_arch_v1', 'emis_syncrec_v1', 'emis_menu_v1', 'emis_att_v1', 'emis_one_v1', 'emis_staff_v1', 'emis_rec_v1', 'emis_cache_v1', 'emis_roster_v1', 'emis_stats_v1', 'emis_move_v1', 'emis_place_v1', 'emis_fix_v1', 'emis_existing_v1', 'emis_audit_v1', 'emis_site_students_v1', 'emis_site_places_v1', 'emis_compare_v1', 'emis_markmany_v1']);
+const APP_RESULT = new Set(['emis_add_v1', 'emis_save_v1', 'emis_arch_v1', 'emis_syncrec_v1', 'emis_menu_v1', 'emis_att_v1', 'emis_one_v1', 'emis_staff_v1', 'emis_rec_v1', 'emis_cache_v1', 'emis_roster_v1', 'emis_stats_v1', 'emis_move_v1', 'emis_place_v1', 'emis_fix_v1', 'emis_existing_v1', 'emis_audit_v1', 'emis_site_students_v1', 'emis_site_places_v1', 'emis_compare_v1', 'emis_markmany_v1']);
 const K_DONE_APP = 'app_done_keys_v1'; // الطلاب الذين سُجّلوا في EMIS (للتنبيه من التكرار)
 const K_EXCEL_APP = 'app_excel_v1';
 const K_OPS_APP = 'app_ops_v1'; // سجل العمليات
@@ -935,6 +935,7 @@ function Main() {
             if (m.k === 'emis_staff_v1') return void (str && onStaff(str));
             if (m.k === 'emis_one_v1') return void (str && onOne(str));
             if (m.k === 'emis_save_v1') return void (str && onSaveResult(str));
+            if (m.k === 'emis_add_v1') return void (str && onAddResult(str));
             if (m.k === 'emis_arch_v1') return void (str && onArch(str));
             if (m.k === 'emis_syncrec_v1') return void (str && onSyncRec(str));
             if (m.k === 'emis_menu_v1') return void (str && onMenu(str));
@@ -1571,9 +1572,54 @@ function Main() {
     );
   };
   // (v8.58) حفظ تعديل شخص واحد في EMIS (بعد المراجعة)
+  /* (v8.66) إضافة طالب أو معلم أو موظف جديد */
+  const roomsList = (stages: AttStage[]): [string, string][] => stages.flatMap(st => st.rooms.map(r => [`${st.id}|${r.id}`, `${st.name} / ${r.name}`] as [string, string]));
+  const openNew = () => {
+    const p = peopleRef.current;
+    const kind = p.kind === 'staff' ? 'staff' : 'student';
+    const c = emisCache.current;
+    const opts = kind === 'staff' ? c.optsStaff : c.optsStudents;
+    const data = kind === 'staff' ? { employeeCategory: p.only === 'teachers' ? 'تدريسي' : '', _status: 'مستمر' } : {};
+    if (kind === 'student' && !attRef.current.stages.length) attLoadClasses();
+    setPeople(x => ({ ...x, one: { id: 0, isNew: true, loading: true, data, opts: Object.keys(opts).length ? opts : undefined, rooms: roomsList(attRef.current.stages) } }));
+    emisRef.current?.injectJavaScript(`window.__emisGetOne&&window.__emisGetOne(${JSON.stringify(kind)},0);true;`);
+  };
+  const addPerson = (changes: SaveChange[], image: string | null) => {
+    const one = peopleRef.current.one;
+    if (!one) return;
+    const kind = peopleRef.current.kind === 'staff' ? 'staff' : 'student';
+    const rec: Record<string, unknown> = JSON.parse(JSON.stringify(one.data || {}));
+    let room = '';
+    changes.forEach(c => {
+      if (c.path === '_room') return void (room = String(c.value));
+      const ks = c.path.split('.');
+      let o = rec;
+      ks.slice(0, -1).forEach(k => (o = (o[k] && typeof o[k] === 'object' ? o[k] : (o[k] = {})) as Record<string, unknown>));
+      o[ks[ks.length - 1]] = c.value;
+    });
+    setPeople(p => (p.one ? { ...p, one: { ...p.one, saving: true, saveError: undefined } } : p));
+    if (personTimer.current) clearTimeout(personTimer.current);
+    personTimer.current = setTimeout(() => setPeople(p => (p.one?.saving ? { ...p, one: { ...p.one, saving: false, saveError: 'EMIS لا يرد — تحقق في EMIS هل أُضيف قبل إعادة المحاولة' } } : p)), 90000);
+    emisRef.current?.injectJavaScript(`window.__emisAddOne&&window.__emisAddOne(${JSON.stringify(kind)},${JSON.stringify(rec)},${JSON.stringify(image || '')},${JSON.stringify(room)});true;`);
+  };
+  const onAddResult = (raw: string) => {
+    let r: { ok?: boolean; error?: string; name?: string };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (personTimer.current) clearTimeout(personTimer.current);
+    if (!r.ok) return setPeople(p => (p.one?.isNew ? { ...p, one: { ...p.one, saving: false, saveError: r.error || 'لم يُضف' } } : p));
+    setPeople(p => (p.one?.isNew ? { ...p, one: undefined } : p));
+    Alert.alert('تمت الإضافة في EMIS', `أُضيف «${r.name || ''}» إلى EMIS.`);
+    const p = peopleRef.current;
+    loadPeople(p.kind, p.only);
+  };
   const savePerson = (changes: SaveChange[], image: string | null) => {
     const one = peopleRef.current.one;
     if (!one) return;
+    if (one.isNew) return addPerson(changes, image);
     const kind = peopleRef.current.kind === 'staff' ? 'staff' : 'student';
     const ch: Record<string, string | boolean> = {};
     changes.forEach(c => (ch[c.path] = c.value));
@@ -2376,6 +2422,7 @@ function Main() {
       const stages = r.stages.filter(x => x.rooms.length);
       AsyncStorage.setItem(K_ATT_CLASSES, JSON.stringify(stages)).catch(() => {});
       setAtt(x => ({ ...x, classesLoading: false, stages }));
+      setPeople(p => (p.one?.isNew && p.kind === 'students' ? { ...p, one: { ...p.one, rooms: roomsList(stages) } } : p));
       if (a.visible && stages[0]?.rooms[0]) {
         const keep = stages.find(x => x.id === a.stageId)?.rooms.find(x => x.id === a.roomId);
         attLoadDay(keep ? a.stageId! : stages[0].id, keep ? a.roomId! : stages[0].rooms[0].id, a.date);
@@ -2859,6 +2906,7 @@ function Main() {
               onCloseOne={() => setPeople(p => ({ ...p, one: undefined }))}
               onSave={savePerson}
               onPickImage={pickImage}
+              onAdd={openNew}
               backRef={peopleBack}
             />
           </View>

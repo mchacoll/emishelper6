@@ -35,6 +35,9 @@ export type OneState = {
   saving?: boolean;
   saveError?: string;
   savedAt?: number;
+  /** (v8.66) إضافة شخص جديد (id = 0): الصفوف والشعب للطالب [«stageId|roomId»، «الصف / الشعبة»] */
+  isNew?: boolean;
+  rooms?: [string, string][];
 };
 export type PeopleState = {
   visible: boolean;
@@ -68,6 +71,9 @@ const AV: [string, string][] = [
   ['#FDECF5', '#DB2777'],
 ];
 const SEC_SHORT = ['الاسم والنسب', 'الهوية', 'الدراسة', 'السكن'];
+/** (v8.66) الإضافة: الحقول التي لا يقبل EMIS الإضافة بدونها */
+const ROOM_FIELD: FieldSpec = { label: 'الصف والشعبة', get: ['_room'], ed: { list: '_room' }, important: true };
+const NEW_REQUIRED = new Set(['_room', 'name', 'fatherName', 'grandFatherName', 'dateOfBirth', 'identification.idNumber', 'gender', 'employmentType', 'employeeCategory', 'jobDesignation', 'initiateDate', 'educationLevel']);
 const SEC_SHORT_STAFF = ['الاسم والنسب', 'الهوية', 'الوظيفة', 'السكن والاتصال'];
 
 function BackBtn({ onPress }: { onPress: () => void }) {
@@ -86,6 +92,7 @@ export function PeopleScreen(props: {
   onCloseOne: () => void;
   onSave: (changes: SaveChange[], image: string | null) => void;
   onPickImage: () => Promise<string | null>;
+  onAdd?: () => void;
   backRef?: MutableRefObject<(() => boolean) | null>;
 }) {
   const s = props.state;
@@ -140,7 +147,7 @@ export function PeopleScreen(props: {
         key={s.one.id}
         kind={s.kind}
         one={s.one}
-        name={row?.name || ''}
+        name={s.one.isNew ? (staff ? (s.only === 'admins' ? 'موظف جديد' : 'معلم جديد') : 'طالب جديد') : row?.name || ''}
         sub={staff ? row?.sub || '' : [row?.group, row?.room ? `شعبة ${row.room}` : ''].filter(Boolean).join(' · ')}
         onClose={props.onCloseOne}
         onRetry={() => props.onOpen(s.one!.id)}
@@ -174,6 +181,14 @@ export function PeopleScreen(props: {
             {subtitle}
           </T>
         </View>
+        {props.onAdd ? (
+          <Pressable onPress={props.onAdd} style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.85 }]} accessibilityLabel="إضافة">
+            <Icon name="plus" size={18} color="#fff" />
+            <T bold style={{ color: '#fff', fontSize: 13.5 }}>
+              إضافة
+            </T>
+          </Pressable>
+        ) : null}
         <Pressable onPress={props.onRefresh} disabled={s.loading || s.syncing} style={styles.syncBtn} accessibilityLabel="مزامنة">
           {s.loading || s.syncing || s.details ? <ActivityIndicator size="small" color={colors.navy} /> : <Icon name="sync" size={20} color={colors.navy} />}
         </Pressable>
@@ -296,11 +311,18 @@ function Profile(props: {
   onSave: (changes: SaveChange[], image: string | null) => void;
   onPickImage: () => Promise<string | null>;
 }) {
-  const sections = sectionsFor(props.kind);
-  const short = props.kind === 'staff' ? SEC_SHORT_STAFF : SEC_SHORT;
   const o = props.one;
-  const opts = o.opts || {};
-  const [editing, setEditing] = useState(false);
+  const isNew = !!o.isNew;
+  // (v8.66) الإضافة: بدون الحقول التي يملؤها EMIS نفسه، ومع «الصف والشعبة» للطالب
+  const sections = useMemo(() => {
+    const base = sectionsFor(props.kind);
+    if (!isNew) return base;
+    const cut = base.map(x => ({ ...x, fields: x.fields.filter(f => f.ed !== 'ro') }));
+    return props.kind === 'students' ? [{ title: 'الصف والشعبة', fields: [ROOM_FIELD] }, ...cut] : cut;
+  }, [props.kind, isNew]);
+  const short = isNew && props.kind === 'students' ? ['الصف', ...SEC_SHORT] : props.kind === 'staff' ? SEC_SHORT_STAFF : SEC_SHORT;
+  const opts = useMemo(() => (isNew && o.rooms ? { ...(o.opts || {}), _room: o.rooms } : o.opts || {}), [isNew, o.opts, o.rooms]);
+  const [editing, setEditing] = useState(isNew);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [img, setImg] = useState<string | null>(null);
   const [pick, setPick] = useState<FieldSpec | null>(null);
@@ -330,7 +352,8 @@ function Profile(props: {
         .filter((x): x is SaveChange => !!x)
     : [];
   const changed = new Set(changes.map(c => c.path));
-  const errOf = (fs: FieldSpec) => (changed.has(editPath(o.data, fs)) ? checkValue(fs, rawValue(o.data, fs, edits)) : '');
+  const errOf = (fs: FieldSpec) =>
+    changed.has(editPath(o.data, fs)) ? checkValue(fs, rawValue(o.data, fs, edits)) : isNew && NEW_REQUIRED.has(fs.get[0]) && !rawValue(o.data, fs, edits).trim() ? 'مطلوب' : '';
   const hasErr = all.some(fs => fs.ed !== 'ro' && errOf(fs));
   const count = changes.length + (img ? 1 : 0);
   // (v8.65) دوال ثابتة حتى لا يُعاد رسم كل الحقول مع كل حرف أو تمرير
@@ -348,9 +371,9 @@ function Profile(props: {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <View style={styles.top}>
-        <BackBtn onPress={editing && !o.saving ? cancel : props.onClose} />
+        <BackBtn onPress={editing && !o.saving && !isNew ? cancel : props.onClose} />
         <T bold style={{ flex: 1, fontSize: 17, color: colors.text }} numberOfLines={1}>
-          {editing ? 'تعديل الملف' : props.kind === 'staff' ? 'ملف الموظف' : 'ملف الطالب'}
+          {isNew ? `إضافة ${props.name.replace(/ جديد$/, '')}` : editing ? 'تعديل الملف' : props.kind === 'staff' ? 'ملف الموظف' : 'ملف الطالب'}
         </T>
         {o.loading ? <ActivityIndicator color={colors.navy} /> : null}
         {o.data && !editing ? (
@@ -461,21 +484,25 @@ function Profile(props: {
             <View style={styles.bar}>
               <View style={{ flex: 1 }}>
                 <T bold style={{ color: '#fff', fontSize: 15 }}>
-                  {o.saving ? 'جارٍ الحفظ في EMIS…' : count ? `${count} ${count > 2 && count < 11 ? 'تغييرات' : 'تغيير'}` : 'لا توجد تغييرات'}
+                  {o.saving ? (isNew ? 'جارٍ الإضافة في EMIS…' : 'جارٍ الحفظ في EMIS…') : isNew ? props.name : count ? `${count} ${count > 2 && count < 11 ? 'تغييرات' : 'تغيير'}` : 'لا توجد تغييرات'}
                 </T>
-                <T style={{ color: 'rgba(255,255,255,0.7)', fontSize: 11.5 }}>{hasErr ? 'صحّح الحقل المؤشر بالأحمر' : count ? 'لم تُحفظ في EMIS بعد' : 'اكتب أو اختر لتعديل الحقول'}</T>
+                <T style={{ color: 'rgba(255,255,255,0.7)', fontSize: 11.5 }}>
+                  {hasErr ? (isNew ? 'املأ الحقول المؤشرة بالأحمر' : 'صحّح الحقل المؤشر بالأحمر') : isNew ? 'يُضاف إلى EMIS عند الضغط' : count ? 'لم تُحفظ في EMIS بعد' : 'اكتب أو اختر لتعديل الحقول'}
+                </T>
               </View>
-              <Pressable disabled={o.saving} onPress={cancel} hitSlop={8}>
-                <T style={{ color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>تراجع</T>
-              </Pressable>
+              {isNew ? null : (
+                <Pressable disabled={o.saving} onPress={cancel} hitSlop={8}>
+                  <T style={{ color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>تراجع</T>
+                </Pressable>
+              )}
               <Pressable
                 disabled={!count || hasErr || o.saving}
                 onPress={() => props.onSave(changes, img)}
                 style={[styles.saveBtn, (!count || hasErr) && { opacity: 0.45 }]}
               >
-                {o.saving ? <ActivityIndicator color="#fff" size="small" /> : <Icon name="check" size={18} color="#fff" />}
+                {o.saving ? <ActivityIndicator color="#fff" size="small" /> : <Icon name={isNew ? 'account-plus' : 'check'} size={18} color="#fff" />}
                 <T bold style={{ color: '#fff', fontSize: 15 }}>
-                  حفظ
+                  {isNew ? 'إضافة' : 'حفظ'}
                 </T>
               </Pressable>
             </View>
@@ -614,6 +641,7 @@ const styles = themed(() =>
   StyleSheet.create({
     top: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12 },
     back: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center', ...shadowS, shadowOpacity: 0.08 },
+    addBtn: { flexDirection: ROW, alignItems: 'center', gap: 4, backgroundColor: colors.navy, borderRadius: 14, paddingHorizontal: 12, height: 40 },
     syncBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.indigoSoft, alignItems: 'center', justifyContent: 'center' },
     search: { flexDirection: ROW, alignItems: 'center', gap: 8, backgroundColor: colors.card, borderRadius: 16, paddingHorizontal: 14, ...shadowS },
     input: { flex: 1, paddingVertical: 11, fontSize: 14, color: colors.text, textAlign: 'right' },

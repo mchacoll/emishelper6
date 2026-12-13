@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.65.0
+// @version      8.66.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -4071,6 +4071,120 @@
       return true;
     };
 
+    /* (v8.66) إضافة طالب أو معلم أو موظف جديد إلى EMIS (شخص واحد بعد مراجعة المستخدم في التطبيق).
+       الطالب: POST /student/addstudent — الموظف: POST /employee/addemployee بنفس شكل استمارة EMIS.
+       مكان السكن (countryStructureId) يؤخذ من سجل موجود في نفس المدرسة */
+    async function schoolPlaceId(sid, staff) {
+      const ck = 'place_' + sid;
+      if (apiCache[ck]) return apiCache[ck];
+      const tryList = async st => {
+        const q = new URLSearchParams({ page: '1', rowsPerPage: '6', sortBy: 'id', sortOrder: 'desc', entityId: String(sid), ...(st ? { isTeacher: 'true' } : {}) });
+        const j = await emisApi((st ? '/employee/getemployeesbyentities?' : '/student/getstudents?') + q);
+        for (const x of ((j && j.data) || [])) {
+          try {
+            const d = unwrap(await emisApi((st ? '/employee/getemployee/' : '/student/getstudent/') + x.id));
+            const pid = d && d.address && d.address.countryStructureId;
+            if (pid) return pid;
+          } catch { /* ignore */ }
+        }
+        return null;
+      };
+      let pid = null;
+      for (const st of staff ? [true, false] : [false, true]) { try { pid = await tryList(st); } catch { /* ignore */ } if (pid) break; }
+      if (pid) apiCache[ck] = pid;
+      return pid;
+    }
+    window.__emisAddOne = (kind, rec, imageData, roomKey) => {
+      (async () => {
+        const out = o => gmSet('emis_add_v1', JSON.stringify({ kind, ...o, t: Date.now() }));
+        try {
+          const staff = kind === 'staff';
+          const sm = location.pathname.match(/schools\/(\d+)/);
+          if (!sm) throw new Error('افتح المدرسة في EMIS أولاً');
+          const sid = +sm[1];
+          const r = JSON.parse(JSON.stringify(rec || {}));
+          const T = v => (v == null ? '' : String(v).trim());
+          const g = path => getPath(r, path);
+          if (!T(r.name) || !T(r.fatherName) || !T(r.grandFatherName)) throw new Error('الاسم الثلاثي مطلوب');
+          const dob = dOnly(r.dateOfBirth);
+          if (!dob) throw new Error('تاريخ الولادة مطلوب');
+          const idNumber = T(g('identification.idNumber'));
+          if (!idNumber) throw new Error('رقم الهوية مطلوب');
+          const chk = await emisApi((staff ? '/employee' : '/student') + '/checknationalidnumber?value=' + encodeURIComponent(idNumber));
+          if (chk && chk.isUnique === false) throw new Error('رقم الهوية ' + idNumber + ' مستخدم مسبقاً في EMIS');
+          // القيم الافتراضية من قوائم EMIS: العراق والعربية
+          const pickTxt = async (list, want) => { const l = await optMap(list); const h = l.find(([, t]) => t === want) || l.find(([, t]) => t.includes(want)); return h ? h[0] : ''; };
+          const iraq = (await pickTxt('بلد الولادة', 'العراق')) || 'العراق';
+          const iraqIss = (await pickTxt('بلد الإصدار', 'العراق')) || 'Iraq';
+          const arabic = (await pickTxt('لغة', 'العربية')) || 'العربية';
+          const place = await schoolPlaceId(sid, staff);
+          if (!place) throw new Error('لم أجد مكان السكن من سجلات المدرسة — أضف الشخص من صفحة EMIS');
+          let imageUrl = '';
+          if (imageData) {
+            const m = String(imageData).match(/^data:([^;]+);base64,(.*)$/);
+            if (m) {
+              const bin = atob(m[2]);
+              const u8 = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+              const fd = new FormData();
+              fd.append('image', new Blob([u8], { type: m[1] }), 'photo.' + (m[1].split('/')[1] || 'jpg'));
+              const up = await emisSend('POST', (staff ? '/employee' : '/student') + '/uploadimage', fd);
+              imageUrl = String((up && (up.imageUrl || (up.data && up.data.imageUrl))) || '').split('?')[0];
+            }
+          }
+          const idt = r.identification || {};
+          const a = r.address || {};
+          let res;
+          if (staff) {
+            const e = {
+              ...r, isTeacher: T(r.employeeCategory) === 'تدريسي', status: 1, imageUrl, dateOfBirth: dob,
+              gender: Number(r.gender) || 1, nationality: T(r.nationality) || iraq, countryOfBirth: T(r.countryOfBirth) || iraq,
+              motherTongue: T(r.motherTongue) || arabic, currentBelongToEntityId: sid,
+              identification: { ...idt, idNumber, idType: idt.idType !== '' && idt.idType != null ? Number(idt.idType) : 0, issuingCountry: T(idt.issuingCountry) || iraqIss },
+              address: { ...a, countryStructureId: place, mobilePhoneNumber: T(a.mobilePhoneNumber) || T(r.homePhoneNumber) },
+            };
+            const payload = employeePayload(e);
+            delete payload.Id;
+            payload.Address.countryStructureId = place;
+            payload.CurrentBelongToEntityId = sid;
+            payload.EmploymentStatuses[0].CurrentBelongToEntityId = sid;
+            res = await emisSend('POST', '/employee/addemployee', payload);
+          } else {
+            const [stageId, classRoomId] = String(roomKey || '').split('|').map(Number);
+            if (!stageId) throw new Error('اختر الصف والشعبة');
+            const payload = {
+              name: T(r.name), fatherName: T(r.fatherName), grandFatherName: T(r.grandFatherName), fathersGrandFatherName: T(r.fathersGrandFatherName),
+              surName: T(r.surName), motherName: T(r.motherName), mothersFatherName: T(r.mothersFatherName), mothersGrandFatherName: T(r.mothersGrandFatherName),
+              imageUrl, dateOfBirth: dob, gender: Number(r.gender) || 1,
+              nationality: T(r.nationality) || iraq, countryOfBirth: T(r.countryOfBirth) || iraq, homeTown: T(r.homeTown),
+              motherTongue: T(r.motherTongue) || arabic, maritalStatus: '', bloodGroup: T(r.bloodGroup), religion: T(r.religion),
+              homePhoneNumber: T(r.homePhoneNumber) || T(a.mobilePhoneNumber), notes: '', censusNumber: T(r.censusNumber), isDisabled: false,
+              identification: {
+                idNumber, issuingCountry: T(idt.issuingCountry) || iraq, idType: idt.idType !== '' && idt.idType != null ? Number(idt.idType) : 12, nameOfDocument: '',
+                recordNumber: T(idt.recordNumber), pageNumber: T(idt.pageNumber), issuer: '', issuingDate: null,
+              },
+              fatherIdentification: null, specialNeeds: null,
+              studyLanguage: T(r.studyLanguage) || DEFAULTS.studyLanguage, economicLevel: T(r.economicLevel),
+              isCoveredBySocialWelfare: r.isCoveredBySocialWelfare === true || r.isCoveredBySocialWelfare === 'true',
+              isDroppedOutFromSchool: false, lastYearResult: 3,
+              schoolId: sid, stageId, classRoomId: classRoomId || null, ageExceptionReason: null, genderExceptionReason: null,
+              address: {
+                addressType: 1, countryStructureId: place, town: T(a.town), area: T(a.area), quarter: T(a.quarter), street: T(a.street),
+                apartmentNumber: '', buildingNumber: '', address1: T(a.address1), address2: T(a.address2), closestLocation: T(a.closestLocation) || '0',
+                latitude: 0, longitude: 0, schoolPhoneNumber: '', mobilePhoneNumber: '', email: T(a.email), website: '',
+              },
+            };
+            res = await emisApi('/student/addstudent', payload);
+          }
+          const newId = res && ((res.data && res.data.id) || res.id);
+          out({ ok: true, id: newId || 0, name: [r.name, r.fatherName, r.grandFatherName].map(T).join(' ') });
+        } catch (e) {
+          out({ ok: false, error: (e && e.message) || String(e) });
+        }
+      })();
+      return true;
+    };
+
     /* (v8.59) أرشفة الاستمارات: قراءة ملفات مجموعة من الطلاب أو الموظفين من EMIS (4 في كل مرة)
        الصورة تُضمَّن فقط عندما يكون العدد صغيراً (شعبة أو الموظفون) */
     let archStop = false;
@@ -4258,14 +4372,16 @@
       (async () => {
         const out = o => gmSet('emis_one_v1', JSON.stringify({ kind, id, ...o, t: Date.now() }));
         try {
-          const j = await emisApi((kind === 'staff' ? '/employee/getemployee/' : '/student/getstudent/') + id);
+          // (v8.66) id = 0: إضافة شخص جديد — القوائم فقط
+          const j = id ? await emisApi((kind === 'staff' ? '/employee/getemployee/' : '/student/getstudent/') + id) : null;
           const data = j && typeof j === 'object' && !Array.isArray(j) && j.data && j.data.id != null ? j.data : j;
-          if (!data || data.id == null) throw new Error('لم يُرجع EMIS معلومات');
+          if (id && (!data || data.id == null)) throw new Error('لم يُرجع EMIS معلومات');
           const opts = {};
           const names = ['Gender', 'IdentificationType', 'بلد الولادة', 'بلد الإصدار', 'لغة', 'فصيلة الدم', 'الديانة', 'الحالة الاجتماعية'];
           if (kind === 'staff') names.push('نوع الوظيفة', 'تحصیل الدراسي', 'الإختصاص');
           else names.push('حالة الاقتصادية');
           await Promise.all(names.map(async n => { opts[n] = await optMap(n); })); // (v8.65) معاً
+          if (!id) return out({ opts });
           const u = imgUrlOf(data);
           out({ data, opts, image: await readImage(u), hasImage: !!u });
         } catch (e) {
