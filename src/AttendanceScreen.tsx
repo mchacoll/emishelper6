@@ -67,6 +67,7 @@ export function AttendanceScreen(props: {
 }) {
   const s = props.state;
   const [q, setQ] = useState('');
+  const [searchOn, setSearchOn] = useState(false);
   const stage = s.stages.find(x => x.id === s.stageId);
   const room = stage?.rooms.find(x => x.id === s.roomId);
   const absent = s.rows.filter(r => r.absent).length;
@@ -82,6 +83,79 @@ export function AttendanceScreen(props: {
   const rows = nq ? s.rows.filter(r => norm(r.name).includes(nq)) : s.rows;
   const rec = useMemo(() => s.record.filter(r => r.absences >= s.threshold || r.fail).sort((a, b) => b.absences - a.absences), [s.record, s.threshold]);
 
+  /* (v8.70) رأس مضغوط يتحرك مع القائمة: التاريخ، ثم كل الشعب في سطر واحد، ثم الأعداد و«الكل حاضر» */
+  const takeHeader = (
+    <View style={{ gap: 8, marginBottom: 2 }}>
+      <View style={styles.dateRow2}>
+        <Pressable onPress={() => shift(-1)} style={styles.dBtn2} hitSlop={8} accessibilityLabel="اليوم السابق">
+          <Icon name="chevron-right" size={22} color={colors.text} />
+        </Pressable>
+        <T bold style={{ flex: 1, textAlign: 'center', fontSize: 14.5, color: colors.text }}>
+          {dateLabel(s.date)}
+          <T style={{ fontSize: 12, color: s.date === today ? colors.green : colors.muted }}>{s.date === today ? ' · اليوم' : ''}</T>
+        </T>
+        <Pressable onPress={() => shift(1)} disabled={s.date >= today} style={[styles.dBtn2, s.date >= today && { opacity: 0.3 }]} hitSlop={8} accessibilityLabel="اليوم التالي">
+          <Icon name="chevron-left" size={22} color={colors.text} />
+        </Pressable>
+      </View>
+      {s.classesLoading && !s.stages.length ? (
+        <ActivityIndicator color={colors.navy} style={{ padding: 10 }} />
+      ) : !s.stages.length ? (
+        <Pressable onPress={props.onReloadClasses} style={[styles.card, { padding: 14 }]}>
+          <T style={{ color: colors.red, fontSize: 13.5 }}>{s.error || 'تعذّرت قراءة الصفوف — اضغط لإعادة المحاولة'}</T>
+        </Pressable>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, flexDirection: ROW }} style={{ marginHorizontal: -16 }}>
+          <View style={{ width: 10 }} />
+          {s.stages.flatMap(st =>
+            st.rooms.map(r => {
+              const on = s.roomId === r.id && s.stageId === st.id;
+              return (
+                <Pressable key={`${st.id}|${r.id}`} onPress={() => props.onPickRoom(st.id, r.id)} style={[styles.rc, on && styles.rcOn]}>
+                  <T bold style={{ fontSize: 13, color: on ? '#fff' : colors.text }}>
+                    {st.name.split(' ')[0]} / {r.name}
+                  </T>
+                </Pressable>
+              );
+            }),
+          )}
+          <View style={{ width: 10 }} />
+        </ScrollView>
+      )}
+      {room ? (
+        <View style={{ flexDirection: ROW, alignItems: 'center', gap: 6 }}>
+          <View style={[styles.mini, { backgroundColor: colors.greenSoft }]}>
+            <T bold style={{ fontSize: 14, color: colors.green }}>{s.rows.length - absent}</T>
+            <T style={{ fontSize: 11, color: colors.green }}>حاضر</T>
+          </View>
+          <View style={[styles.mini, { backgroundColor: colors.redSoft }]}>
+            <T bold style={{ fontSize: 14, color: colors.red }}>{absent}</T>
+            <T style={{ fontSize: 11, color: colors.red }}>غائب</T>
+          </View>
+          <View style={[styles.mini, { backgroundColor: s.taken ? colors.indigoSoft : colors.orangeSoft }]}>
+            <Icon name={s.taken ? 'check-decagram' : 'clock-outline'} size={14} color={s.taken ? colors.navy : colors.orange} />
+            <T bold style={{ fontSize: 11, color: s.taken ? colors.navy : colors.orange }}>{s.taken ? 'مأخوذ' : 'لم يُؤخذ'}</T>
+          </View>
+          <View style={{ flex: 1 }} />
+          {s.rows.length && !s.loading ? (
+            <Pressable onPress={props.onAllPresent} disabled={s.saving} style={({ pressed }) => [styles.allMini, pressed && { opacity: 0.85 }]}>
+              <Icon name="check-all" size={16} color="#fff" />
+              <T bold style={{ color: '#fff', fontSize: 12.5 }}>
+                الكل حاضر
+              </T>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {searchOn ? (
+        <View style={styles.search}>
+          <Icon name="magnify" size={18} color={colors.muted} />
+          <TextInput value={q} onChangeText={setQ} autoFocus placeholder="ابحث في الشعبة…" placeholderTextColor={colors.muted} style={styles.input} />
+        </View>
+      ) : null}
+    </View>
+  );
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <View style={styles.top}>
@@ -96,6 +170,19 @@ export function AttendanceScreen(props: {
             {props.school || 'الطلاب'}
           </T>
         </View>
+        {s.tab === 'take' && s.rows.length ? (
+          <Pressable
+            onPress={() => {
+              if (searchOn) setQ('');
+              setSearchOn(x => !x);
+            }}
+            style={styles.back}
+            accessibilityLabel="بحث"
+            hitSlop={6}
+          >
+            <Icon name={searchOn ? 'close' : 'magnify'} size={21} color={colors.text} />
+          </Pressable>
+        ) : null}
       </View>
       <View style={styles.seg}>
         {(
@@ -122,111 +209,12 @@ export function AttendanceScreen(props: {
 
       {s.tab === 'take' ? (
         <>
-          {/* التاريخ */}
-          <View style={styles.dateRow}>
-            <Pressable onPress={() => shift(-1)} style={styles.dBtn} hitSlop={6} accessibilityLabel="اليوم السابق">
-              <Icon name="chevron-right" size={24} color={colors.text} />
-            </Pressable>
-            <View style={{ flex: 1, alignItems: 'center' }}>
-              <T bold style={{ fontSize: 16, color: colors.text }}>
-                {dateLabel(s.date)}
-              </T>
-              <T style={{ fontSize: 11.5, color: s.date === today ? colors.green : colors.muted }}>{s.date === today ? 'اليوم' : s.date}</T>
-            </View>
-            <Pressable onPress={() => shift(1)} disabled={s.date >= today} style={[styles.dBtn, s.date >= today && { opacity: 0.3 }]} hitSlop={6} accessibilityLabel="اليوم التالي">
-              <Icon name="chevron-left" size={24} color={colors.text} />
-            </Pressable>
-          </View>
-          {/* الصف والشعبة */}
-          {s.classesLoading && !s.stages.length ? (
-            <View style={{ padding: 20, alignItems: 'center' }}>
-              <ActivityIndicator color={colors.navy} />
-            </View>
-          ) : !s.stages.length ? (
-            <Pressable onPress={props.onReloadClasses} style={[styles.card, { margin: 16, padding: 14 }]}>
-              <T style={{ color: colors.red, fontSize: 13.5 }}>{s.error || 'تعذّرت قراءة الصفوف — اضغط لإعادة المحاولة'}</T>
-            </Pressable>
-          ) : (
-            <View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-                {s.stages.map(st => (
-                  <Pressable key={st.id} onPress={() => st.rooms[0] && props.onPickRoom(st.id, st.rooms[0].id)} style={[styles.chip, s.stageId === st.id && styles.chipOn]}>
-                    <T bold={s.stageId === st.id} style={{ fontSize: 13, color: s.stageId === st.id ? '#fff' : colors.text }}>
-                      {st.name}
-                    </T>
-                  </Pressable>
-                ))}
-              </ScrollView>
-              {stage ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, { paddingTop: 0 }]}>
-                  {stage.rooms.map(r => (
-                    <Pressable key={r.id} onPress={() => props.onPickRoom(stage.id, r.id)} style={[styles.rchip, s.roomId === r.id && styles.rchipOn]}>
-                      <T bold style={{ fontSize: 13, color: s.roomId === r.id ? colors.navy : colors.muted }}>
-                        شعبة {r.name}
-                      </T>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              ) : null}
-            </View>
-          )}
-          {room ? (
-            <View style={styles.sumRow}>
-              <View style={[styles.sum, { backgroundColor: colors.greenSoft }]}>
-                <T bold style={{ fontSize: 20, color: colors.green }}>
-                  {s.rows.length - absent}
-                </T>
-                <T style={{ fontSize: 11.5, color: colors.green }}>حاضر</T>
-              </View>
-              <View style={[styles.sum, { backgroundColor: colors.redSoft }]}>
-                <T bold style={{ fontSize: 20, color: colors.red }}>
-                  {absent}
-                </T>
-                <T style={{ fontSize: 11.5, color: colors.red }}>غائب</T>
-              </View>
-              <View style={[styles.sum, { flex: 1.6, backgroundColor: s.taken ? colors.indigoSoft : colors.orangeSoft, alignItems: 'flex-start', paddingHorizontal: 12 }]}>
-                <View style={{ flexDirection: ROW, alignItems: 'center', gap: 5 }}>
-                  <Icon name={s.taken ? 'check-decagram' : 'clock-outline'} size={16} color={s.taken ? colors.navy : colors.orange} />
-                  <T bold style={{ fontSize: 12.5, color: s.taken ? colors.navy : colors.orange }}>
-                    {s.taken ? 'أُخذ الغياب' : 'لم يُؤخذ بعد'}
-                  </T>
-                </View>
-              </View>
-            </View>
-          ) : null}
-          {/* (v8.69) زر واضح: كل طلاب الشعبة حاضرون ويُحفظ في EMIS */}
-          {room && s.rows.length && !s.loading ? (
-            <Pressable onPress={props.onAllPresent} disabled={s.saving} style={({ pressed }) => [styles.allBtn, pressed && { opacity: 0.85 }]}>
-              <Icon name="check-all" size={20} color="#fff" />
-              <T bold style={{ color: '#fff', fontSize: 15 }}>
-                الكل حاضر
-              </T>
-              <T style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11.5 }}>وحفظ في EMIS</T>
-            </Pressable>
-          ) : null}
-          {s.rows.length > 12 ? (
-            <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
-              <View style={styles.search}>
-                <Icon name="magnify" size={18} color={colors.muted} />
-                <TextInput value={q} onChangeText={setQ} placeholder="ابحث في الشعبة…" placeholderTextColor={colors.muted} style={styles.input} />
-              </View>
-            </View>
-          ) : null}
-          {s.loading ? (
-            <View style={{ padding: 30, alignItems: 'center', gap: 8 }}>
-              <ActivityIndicator color={colors.navy} />
-              <T style={{ color: colors.muted, fontSize: 12 }}>جارٍ قراءة الشعبة من EMIS…</T>
-            </View>
-          ) : s.error && room ? (
-            <View style={[styles.card, { marginHorizontal: 16, padding: 14 }]}>
-              <T style={{ color: colors.red, fontSize: 13.5 }}>{s.error}</T>
-            </View>
-          ) : (
             <FlatList
-              data={rows}
+              data={s.loading || (s.error && room) ? [] : rows}
               keyExtractor={r => String(r.id)}
-              contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 110, gap: 8 }}
-              ListHeaderComponent={room && s.rows.length ? <T style={{ fontSize: 12, color: colors.muted, marginBottom: 2 }}>اضغط على اسم الطالب الغائب</T> : null}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 110, gap: 7 }}
+              ListHeaderComponent={takeHeader}
               renderItem={({ item, index }) => {
                 const changed = (s.orig[item.id] ?? '') !== stateKey(item);
                 return (
@@ -256,9 +244,21 @@ export function AttendanceScreen(props: {
                   </Pressable>
                 );
               }}
-              ListEmptyComponent={room && !s.loading ? <T style={{ textAlign: 'center', color: colors.muted, padding: 20 }}>لا يوجد طلاب في هذه الشعبة</T> : null}
+              ListEmptyComponent={
+                s.loading ? (
+                  <View style={{ padding: 30, alignItems: 'center', gap: 8 }}>
+                    <ActivityIndicator color={colors.navy} />
+                    <T style={{ color: colors.muted, fontSize: 12 }}>جارٍ قراءة الشعبة من EMIS…</T>
+                  </View>
+                ) : s.error && room ? (
+                  <View style={[styles.card, { padding: 14 }]}>
+                    <T style={{ color: colors.red, fontSize: 13.5 }}>{s.error}</T>
+                  </View>
+                ) : room ? (
+                  <T style={{ textAlign: 'center', color: colors.muted, padding: 20 }}>لا يوجد طلاب في هذه الشعبة</T>
+                ) : null
+              }
             />
-          )}
           {room && s.rows.length ? (
             <View style={styles.bar}>
               <View style={{ flex: 1 }}>
@@ -373,9 +373,9 @@ export function AttendanceScreen(props: {
 const shadowS = { shadowColor: '#1E1B3A', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 2 };
 const styles = themed(() =>
   StyleSheet.create({
-    top: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 },
+    top: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 8 },
     back: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center', ...shadowS },
-    seg: { flexDirection: ROW, marginHorizontal: 16, marginBottom: 10, backgroundColor: colors.card, borderRadius: 16, padding: 4, ...shadowS },
+    seg: { flexDirection: ROW, marginHorizontal: 16, marginBottom: 8, backgroundColor: colors.card, borderRadius: 16, padding: 4, ...shadowS },
     segItem: { flex: 1, flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 9, borderRadius: 12 },
     segOn: { backgroundColor: colors.indigoSoft },
     dateRow: { flexDirection: ROW, alignItems: 'center', marginHorizontal: 16, backgroundColor: colors.card, borderRadius: 18, padding: 8, ...shadowS },
@@ -390,12 +390,18 @@ const styles = themed(() =>
     search: { flexDirection: ROW, alignItems: 'center', gap: 8, backgroundColor: colors.card, borderRadius: 14, paddingHorizontal: 12, ...shadowS },
     input: { flex: 1, paddingVertical: 9, fontSize: 14, color: colors.text, textAlign: 'right' },
     card: { backgroundColor: colors.card, borderRadius: 18, ...shadowS },
-    row: { flexDirection: ROW, alignItems: 'center', gap: 12, backgroundColor: colors.card, borderRadius: 16, paddingVertical: 11, paddingHorizontal: 12, borderWidth: 1.5, borderColor: 'transparent', ...shadowS },
+    row: { flexDirection: ROW, alignItems: 'center', gap: 12, backgroundColor: colors.card, borderRadius: 14, paddingVertical: 9, paddingHorizontal: 12, borderWidth: 1.5, borderColor: 'transparent', ...shadowS },
     rowAbs: { backgroundColor: colors.redSoft, borderColor: 'rgba(229,72,77,0.35)' },
     rowChg: { borderStyle: 'dashed', borderColor: colors.gold },
     num: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' },
     type: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(229,72,77,0.4)', backgroundColor: colors.card },
-    bar: { position: 'absolute', left: 16, right: 16, bottom: 18, flexDirection: ROW, alignItems: 'center', gap: 12, backgroundColor: '#1E1B3A', borderRadius: 20, paddingVertical: 12, paddingHorizontal: 14, shadowColor: '#1E1B3A', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 12 },
+    bar: { position: 'absolute', left: 16, right: 16, bottom: 12, flexDirection: ROW, alignItems: 'center', gap: 12, backgroundColor: '#1E1B3A', borderRadius: 18, paddingVertical: 9, paddingHorizontal: 14, shadowColor: '#1E1B3A', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 12 },
+    dateRow2: { flexDirection: ROW, alignItems: 'center', backgroundColor: colors.card, borderRadius: 14, paddingVertical: 6, paddingHorizontal: 6 },
+    dBtn2: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' },
+    rc: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+    rcOn: { backgroundColor: colors.navy, borderColor: colors.navy },
+    mini: { flexDirection: ROW, alignItems: 'center', gap: 4, borderRadius: 12, paddingHorizontal: 9, paddingVertical: 6 },
+    allMini: { flexDirection: ROW, alignItems: 'center', gap: 5, backgroundColor: colors.green, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 7 },
     allBtn: { flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 8, marginHorizontal: 16, marginBottom: 10, backgroundColor: colors.green, borderRadius: 16, paddingVertical: 12 },
     saveBtn: { flexDirection: ROW, alignItems: 'center', gap: 6, backgroundColor: '#FF7A59', borderRadius: 13, paddingHorizontal: 16, paddingVertical: 10 },
     recRow: { flexDirection: ROW, alignItems: 'center', gap: 12, padding: 12 },
