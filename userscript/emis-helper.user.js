@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.68.0
+// @version      8.74.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3778,7 +3778,23 @@
     let rosterBusy = false;
     // (v8.45) quick = مزامنة سريعة: الطلاب الموجودون من النسخة المحفوظة، وتفاصيل الطلاب الجدد فقط تُقرأ من EMIS
     const recMem = () => (window.__emisRecMem = window.__emisRecMem || new Map());
-    async function rosterApi(key, quick) {
+    /* (v8.74) المزامنة الذكية:
+       - بصمة كل سطر في قائمة EMIS المختصرة (sig): إن لم تتغير لا يُقرأ ملف الشخص من جديد
+       - مراجعة يومية لسُبع الأشخاص (rotate) احتياطاً لتعديلات لا تظهر في القائمة، فيتجدد الكل أسبوعياً
+       - أولوية للمستخدم: أثناء الحفظ أو فتح ملف تنتظر المزامنة ثم تكمل */
+    const rowSig = o => {
+      let h = 5381;
+      const src = Object.keys(o || {}).sort().map(k => { const v = o[k]; return v != null && typeof v !== 'object' ? k + '=' + v : ''; }).filter(Boolean).join('|');
+      for (let i = 0; i < src.length; i++) h = ((h * 33) ^ src.charCodeAt(i)) >>> 0;
+      return h.toString(36) + '.' + src.length.toString(36);
+    };
+    const rotate = id => Number(id) % 7 === Math.floor(Date.now() / 86400000) % 7;
+    const userBusy = () => { window.__emisUserBusy = Date.now() + 8000; };
+    const userDone = () => { window.__emisUserBusy = Date.now() + 600; };
+    const userWait = async () => { while (Date.now() < (window.__emisUserBusy || 0)) await new Promise(r => setTimeout(r, 250)); };
+    // (v8.74) بيانات الطلاب لا تُحفظ في ذاكرة صفحة EMIS بعد الآن (التطبيق يحفظها مشفّرة)
+    try { Object.keys(localStorage).filter(k => k.startsWith('emis_seed_')).forEach(k => localStorage.removeItem(k)); } catch { /* ignore */ }
+    async function rosterApi(key, quick, seedRows, smart) {
       key = key || 'emis_roster_v1';
       const sm0 = schoolMatch();
       if (rosterBusy) { gmSet(key, JSON.stringify({ busy: true, t: Date.now() })); return; }
@@ -3816,19 +3832,21 @@
         const J = (...a) => a.map(txt).filter(Boolean).join(' ');
         const dOnly = v => { const m = String(v || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); return m ? m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0') : ''; };
         const rows = [];
-        const seedKey = 'emis_seed_' + sm[1];
+        // (v8.74) النسخة المحفوظة تأتي من التطبيق (مشفّرة هناك) بدل ذاكرة صفحة EMIS
         const seed = new Map();
-        if (quick) {
-          try { (JSON.parse(localStorage.getItem(seedKey) || '[]') || []).forEach(r => r && r.id != null && !r.failed && seed.set(String(r.id), r)); } catch { /* ignore */ }
-        }
-        let done = 0, failed = 0, idx = 0;
+        if (quick || smart) (Array.isArray(seedRows) ? seedRows : []).forEach(r => r && r.id != null && !r.failed && seed.set(String(r.id), r));
+        const fetched = [];
+        let done = 0, failed = 0, idx = 0, reused = 0, last = 0;
         const worker = async () => {
           while (idx < list.length && !window.__emisRosterStop) {
             const sum = list[idx++];
+            await userWait();
             const stage = txt(sum.studentStage || sum.stageName || sum.stage), room = txt(sum.classRoomName || sum.classRoom);
+            const sig = rowSig(sum);
             const base = { id: sum.id, stage, room, gk: gradeKey(stage), rk: roomKey(room) };
             const old = seed.get(String(sum.id));
-            if (old) { rows.push({ ...old, ...base, full: txt(sum.fullName) || old.full }); done++; continue; }
+            if (old && (quick || (old.sig === sig && !rotate(sum.id)))) { rows.push({ ...old, ...base, full: txt(sum.fullName) || old.full }); reused++; done++; continue; }
+            fetched.push(sum.id);
             try {
               const st = unwrap(await emisApi('/student/getstudent/' + sum.id));
               if (!st || !st.id) throw new Error('empty');
@@ -3838,7 +3856,7 @@
               const phone = [st.homePhoneNumber, a.mobilePhoneNumber, st.mobilePhoneNumber, a.homePhoneNumber]
                 .map(v => clean(String(v ?? ''))).find(v => v && v !== 'null' && v !== '-') || '';
               rows.push({
-                ...base,
+                ...base, sig,
                 name: txt(st.name), father: txt(st.fatherName), gf: txt(st.grandFatherName), ggf: txt(st.fathersGrandFatherName), sur: txt(st.surName),
                 full: txt(sum.fullName),
                 mother: J(st.motherName, st.mothersFatherName, st.mothersGrandFatherName),
@@ -3859,25 +3877,26 @@
               rows.push({ ...base, full: txt(sum.fullName), failed: true });
             }
             done++;
-            if (done % 5 === 0 || done === list.length) out({ running: true, done, total: list.length });
+            if (Date.now() - last > 800 || done === list.length) { last = Date.now(); out({ running: true, done, total: list.length }); }
           }
         };
         // (v8.65) 6 في كل مرة وبدون انتظار بين الطلبات
         await Promise.all(Array.from({ length: 6 }, worker));
-        if (!window.__emisRosterStop) { try { localStorage.setItem(seedKey, JSON.stringify(rows.filter(r => !r.failed))); } catch { /* ignore */ } }
-        out({ running: false, done, total: list.length, failed, stopped: !!window.__emisRosterStop, rows, school });
+        out({ running: false, done, total: list.length, failed, stopped: !!window.__emisRosterStop, rows, school, fetched, reused, smart: !!smart });
       } catch (e) {
         out({ running: false, error: (e && e.message) || String(e) });
       } finally { rosterBusy = false; }
     }
     window.__emisRoster = () => { rosterApi('emis_roster_v1'); return true; };
     window.__emisCache = () => { rosterApi('emis_cache_v1'); return true; };
-    window.__emisCacheQuick = () => { rosterApi('emis_cache_v1', true); return true; };
+    window.__emisCacheQuick = seed => { rosterApi('emis_cache_v1', true, seed); return true; };
+    window.__emisCacheSmart = seed => { rosterApi('emis_cache_v1', false, seed, true); return true; };
     // (v8.34) أي مدرسة مفتوحة الآن في EMIS (0 = ليست صفحة «إدارة الطلاب» لمدرسة)
     window.__emisWhere = () => { const m = emisToken() ? schoolMatch() : null; gmSet('emis_where_v1', JSON.stringify({ schoolId: m ? +m[1] : 0, t: Date.now() })); return true; };
 
     /* (v8.56) الموظفون وملفات الطلاب (عرض فقط): القراءة من EMIS والنتيجة تبقى في الهاتف */
-    window.__emisStaffList = () => {
+    window.__emisStaffList = known => {
+      known = known && typeof known === 'object' ? known : {};
       (async () => {
         const out = o => gmSet('emis_staff_v1', JSON.stringify({ ...o, t: Date.now() }));
         try {
@@ -3893,7 +3912,7 @@
               for (const e of data) {
                 if (!e || e.id == null || rows.some(r => r.id === e.id)) continue;
                 rows.push({
-                  id: e.id, name: clean(String(e.employeeFullName || '')), isTeacher: !!e.isTeacher,
+                  id: e.id, sig: rowSig(e), name: clean(String(e.employeeFullName || '')), isTeacher: !!e.isTeacher,
                   classification: clean(String(e.classification || '')), status: clean(String(e.currentEmploymentStatus || '')),
                   type: clean(String(e.employmentType || '')), job: clean(String(e.jobDesignation || '')), verified: !!e.isVerified,
                 });
@@ -3904,10 +3923,13 @@
           }
           // (v8.58) القائمة أولاً، ثم معلومات كل موظف (التحصيل والاختصاص والصورة والحقول الناقصة) — 4 في كل مرة
           out({ running: true, rows });
+          // (v8.74) يُقرأ ملف الموظف الجديد أو المتغيّر فقط (والباقي محفوظ في التطبيق)
           let k = 0;
           const worker = async () => {
             while (k < rows.length) {
               const r = rows[k++];
+              await userWait();
+              if (known[r.id] && known[r.id] === r.sig && !rotate(r.id)) { r.keep = true; continue; }
               try { r.rec = unwrap(await emisApi('/employee/getemployee/' + r.id)); } catch { /* ignore */ }
             }
           };
@@ -4024,8 +4046,9 @@
       return j;
     }
     window.__emisSaveOne = (kind, id, changes, imageData) => {
+      userBusy(); // (v8.74) المزامنة تنتظر حتى ينتهي عملك
       (async () => {
-        const out = o => gmSet('emis_save_v1', JSON.stringify({ kind, id, ...o, t: Date.now() }));
+        const out = o => { if (!o.running) userDone(); gmSet('emis_save_v1', JSON.stringify({ kind, id, ...o, t: Date.now() })); };
         try {
           const staff = kind === 'staff';
           const get = () => emisApi((staff ? '/employee/getemployee/' : '/student/getstudent/') + id).then(unwrap);
@@ -4124,8 +4147,9 @@
       return flat;
     }
     window.__emisAddOne = (kind, rec, imageData, roomKey) => {
+      userBusy(); // (v8.74) المزامنة تنتظر حتى ينتهي عملك
       (async () => {
-        const out = o => gmSet('emis_add_v1', JSON.stringify({ kind, ...o, t: Date.now() }));
+        const out = o => { if (!o.running) userDone(); gmSet('emis_add_v1', JSON.stringify({ kind, ...o, t: Date.now() })); };
         try {
           const staff = kind === 'staff';
           const sm = schoolMatch();
@@ -4235,6 +4259,7 @@
           const worker = async () => {
             while (k < list.length && !archStop) {
               const id = list[k++];
+              if (key === 'emis_syncrec_v1') await userWait();
               try {
                 // (v8.65) المزامنة: سجل الطالب المقروء قبل دقائق في خطوة الطلاب يُستعمل مباشرة
                 const mem = key === 'emis_syncrec_v1' && !staff ? recMem().get('s' + id) : null;
@@ -4347,8 +4372,9 @@
       return { id: d.id || 0, taken: !!d.absenceTaken, rows: d.data || [], total: total == null ? (d.data || []).length : total };
     };
     window.__emisAtt = (action, a) => {
+      userBusy(); // (v8.74) المزامنة تنتظر حتى ينتهي عملك
       (async () => {
-        const out = o => gmSet('emis_att_v1', JSON.stringify({ action, ...o, t: Date.now() }));
+        const out = o => { if (!o.running) userDone(); gmSet('emis_att_v1', JSON.stringify({ action, ...o, t: Date.now() })); };
         try {
           a = a || {};
           const schoolId = String(a.schoolId || attSchool());
@@ -4398,8 +4424,9 @@
     };
 
     window.__emisGetOne = (kind, id) => {
+      userBusy(); // (v8.74) المزامنة تنتظر حتى ينتهي عملك
       (async () => {
-        const out = o => gmSet('emis_one_v1', JSON.stringify({ kind, id, ...o, t: Date.now() }));
+        const out = o => { if (!o.running) userDone(); gmSet('emis_one_v1', JSON.stringify({ kind, id, ...o, t: Date.now() })); };
         try {
           // (v8.66) id = 0: إضافة شخص جديد — القوائم فقط
           const j = id ? await emisApi((kind === 'staff' ? '/employee/getemployee/' : '/student/getstudent/') + id) : null;

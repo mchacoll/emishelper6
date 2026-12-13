@@ -11,7 +11,7 @@ export type TodayAtt = { date: string; loading?: boolean; rooms: { taken?: boole
 export type SyncStep = 'wait' | 'run' | 'ok' | 'err';
 /** (v8.61) خطوات المزامنة الشاملة — قائمة مفتوحة تُضاف لها خطوات جديدة مستقبلاً */
 export type SyncItem = { key: string; label: string; st: SyncStep; note?: string };
-export type SyncState = { running: boolean; steps: SyncItem[]; error?: string };
+export type SyncState = { running: boolean; quiet?: boolean; steps: SyncItem[]; error?: string };
 
 const greet = () => (new Date().getHours() < 12 ? 'صباح الخير' : 'مساء الخير');
 const ago = (t?: number) => {
@@ -65,7 +65,7 @@ export function HomeScreen(props: {
             {props.updateBadge ? <View style={styles.dot} /> : null}
           </Pressable>
         </View>
-        {s.running ? (
+        {s.running && !s.quiet ? (
           <View style={{ flexDirection: ROW, gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
             {s.steps.map(step)}
           </View>
@@ -75,8 +75,10 @@ export function HomeScreen(props: {
               <View style={[styles.connDot, { backgroundColor: props.emisOk ? '#7CF5C4' : '#FFB4A3' }]} />
               <T style={{ color: '#fff', fontSize: 12 }}>{props.emisOk ? 'متصل بـ EMIS' : 'غير متصل'}</T>
             </View>
+            {/* (v8.74) المزامنة التلقائية: مؤشر صغير فقط */}
+            {s.running ? <ActivityIndicator size="small" color="#fff" /> : null}
             <T style={{ color: 'rgba(255,255,255,0.8)', fontSize: 11.5, flex: 1 }} numberOfLines={1}>
-              {s.error ? s.error : ago(c.syncedAt)}
+              {s.running ? 'مزامنة في الخلفية…' : s.error ? s.error : ago(c.syncedAt)}
             </T>
             <Pressable onPress={props.onSync} style={({ pressed }) => [styles.syncBtn, pressed && { opacity: 0.85 }]}>
               <Icon name="sync" size={17} color="#4F46E5" />

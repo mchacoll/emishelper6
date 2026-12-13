@@ -181,7 +181,21 @@ function Main() {
   const syncRef = useRef(sync);
   const setSync = (f: (s: SyncState) => SyncState) => setSyncState(s => (syncRef.current = f(s)));
   // (v8.61) ما تسحبه المزامنة الشاملة: ملفات الطلاب والموظفين الكاملة وقوائم EMIS — ملف داخل التطبيق فقط (لا يُرسل لأي مكان)
-  const emisCache = useRef<{ t: number; students: Record<number, unknown>; staff: Record<number, unknown>; optsStudents: Opts; optsStaff: Opts }>({ t: 0, students: {}, staff: {}, optsStudents: {}, optsStaff: {} });
+  const emisCache = useRef<{ t: number; students: Record<number, unknown>; staff: Record<number, unknown>; staffSig?: Record<number, string>; optsStudents: Opts; optsStaff: Opts }>({ t: 0, students: {}, staff: {}, optsStudents: {}, optsStaff: {} });
+  // (v8.74) حفظ مؤجّل لملف بيانات EMIS (بعد تعديل أو قائمة موظفين خارج المزامنة)
+  const emisCacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveEmisCacheSoon = () => {
+    if (emisCacheTimer.current) clearTimeout(emisCacheTimer.current);
+    emisCacheTimer.current = setTimeout(() => saveEmisCache(), 3000);
+  };
+  /** (v8.74) قائمة الموظفين: تُرسل بصمات المحفوظين فلا يُعاد قراءة ملف من لم يتغيّر */
+  const staffListJs = () => {
+    const c = emisCache.current;
+    const known: Record<number, string> = {};
+    Object.entries(c.staffSig || {}).forEach(([id, sg]) => c.staff[Number(id)] && (known[Number(id)] = sg));
+    return `window.__emisStaffList&&window.__emisStaffList(${JSON.stringify(known)});true;`;
+  };
+  const syncQuiet = useRef(false); // مزامنة تلقائية مخفية: بلا رسائل ولا خطوات ظاهرة
   const CACHE_FILE = (FileSystem.documentDirectory || '') + 'emis_full_v1.json';
   const saveEmisCache = () => {
     // (v8.73) الملف مشفّر
@@ -1094,7 +1108,8 @@ function Main() {
 
   /* ===================== (v8.34) نسخة EMIS في الهاتف: تُقرأ في الخلفية بصمت، والأدوات تفتح منها فوراً ===================== */
   // live: يعرض النسخة المحفوظة فوراً ثم يزامن الطلاب الجدد ويعيد النتيجة · quick: مزامنة سريعة (الجدد فقط)
-  type CacheWaiter = { force?: boolean; live?: boolean; quick?: boolean; onSync?: (on: boolean) => void; onProgress?: (done: number, total: number) => void; onDone: (r: { rows?: RosterRow[]; t?: number; error?: string; school?: string }) => void };
+  type CacheResult = { rows?: RosterRow[]; t?: number; error?: string; school?: string; fetched?: number[]; smart?: boolean };
+  type CacheWaiter = { force?: boolean; live?: boolean; quick?: boolean; smart?: boolean; onSync?: (on: boolean) => void; onProgress?: (done: number, total: number) => void; onDone: (r: CacheResult) => void };
   const cacheStore = useRef<Record<string, { t: number; rows: RosterRow[]; school?: string }>>({});
   const cacheRun = useRef(false);
   const cacheWaiters = useRef<CacheWaiter[]>([]);
@@ -1112,7 +1127,7 @@ function Main() {
   const noteSchool = (sc?: string) => {
     if (sc) setRoster(r => (r.school === sc ? r : { ...r, school: sc }));
   };
-  const flushCache = (r: { rows?: RosterRow[]; t?: number; error?: string; school?: string }) => {
+  const flushCache = (r: CacheResult) => {
     noteSchool(r.school);
     const ws = cacheWaiters.current;
     cacheWaiters.current = [];
@@ -1140,12 +1155,19 @@ function Main() {
     whereWaiters.current = [];
     ws.forEach(cb => cb(id));
   };
-  const startCacheRead = (quick = false) => {
+  /* (v8.74) mode: full = قراءة كل ملف · quick = الجدد فقط · smart = الجدد والمتغيّرون فقط (حسب بصمة القائمة)
+     seed = النسخة المحفوظة في الهاتف (تُرسل للصفحة بدل حفظها في ذاكرة EMIS) */
+  const startCacheRead = (mode: 'full' | 'quick' | 'smart' = 'full', seed?: RosterRow[]) => {
     if (cacheRun.current) return;
     cacheRun.current = true;
     armCache();
+    const s = JSON.stringify(mode === 'full' ? [] : seed || []);
     emisRef.current?.injectJavaScript(
-      quick ? 'var f=window.__emisCacheQuick||window.__emisCache;f&&f();true;' : 'window.__emisCache&&window.__emisCache();true;',
+      mode === 'smart'
+        ? `(function(){var s=${s};var f=window.__emisCacheSmart||window.__emisCache;f&&f(s);})();true;`
+        : mode === 'quick'
+          ? `(function(){var s=${s};var f=window.__emisCacheQuick||window.__emisCache;f&&f(s);})();true;`
+          : 'window.__emisCache&&window.__emisCache();true;',
     );
   };
   /** بيانات EMIS للمدرسة المفتوحة: من الهاتف فوراً، أو قراءة (ظاهرة التقدم) إن لم تكن محفوظة */
@@ -1165,10 +1187,10 @@ function Main() {
             if (!res.error) w.onDone(res);
           },
         });
-        return startCacheRead(true);
+        return startCacheRead('quick', c.rows);
       }
       cacheWaiters.current.push(w);
-      startCacheRead(!!w.quick && !!c);
+      startCacheRead(w.smart && c ? 'smart' : w.quick && c ? 'quick' : 'full', c?.rows);
     });
   };
   /** تحديث صامت في الخلفية (إن كانت النسخة قديمة، أو force بعد تعديل في EMIS) */
@@ -1178,7 +1200,7 @@ function Main() {
       if (id <= 0 || cacheRun.current) return;
       const c = cacheStore.current[String(id)];
       if (!force && c && Date.now() - c.t < CACHE_MAX_AGE) return;
-      startCacheRead();
+      startCacheRead(c ? 'smart' : 'full', c?.rows);
     });
   };
   const refreshSoonTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1187,7 +1209,7 @@ function Main() {
     refreshSoonTimer.current = setTimeout(() => refreshCache(true), 20000);
   };
   const onCache = (raw: string) => {
-    let r: { busy?: boolean; noPage?: boolean; running?: boolean; done?: number; total?: number; rows?: RosterRow[]; error?: string; schoolId?: number; t?: number; school?: string };
+    let r: { busy?: boolean; noPage?: boolean; running?: boolean; done?: number; total?: number; rows?: RosterRow[]; error?: string; schoolId?: number; t?: number; school?: string; fetched?: number[]; smart?: boolean };
     try {
       r = JSON.parse(raw);
     } catch {
@@ -1213,7 +1235,7 @@ function Main() {
     const keys = Object.keys(cacheStore.current).sort((a, b) => cacheStore.current[b].t - cacheStore.current[a].t);
     for (const k of keys.slice(8)) delete cacheStore.current[k];
     AsyncStorage.setItem(K_CACHE_APP, JSON.stringify(cacheStore.current)).catch(() => {});
-    flushCache({ rows: r.rows, t, school: r.school || '' });
+    flushCache({ rows: r.rows, t, school: r.school || '', fetched: r.fetched, smart: r.smart });
   };
   // تحديث صامت: بعد التشغيل، وعند الرجوع للتطبيق، وكل 30 دقيقة
   const refreshCacheRef = useRef(refreshCache);
@@ -1308,7 +1330,7 @@ function Main() {
     whereThen(id => {
       if (id <= 0) return setArch(a => ({ ...a, listLoading: false, listError: id === 0 ? 'افتح المدرسة في EMIS أولاً' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' }));
       setPeople(p => ({ ...p, kind: 'staff', loading: true, error: undefined, rows: p.kind === 'staff' ? p.rows : [], one: undefined }));
-      emisRef.current?.injectJavaScript('window.__emisStaffList&&window.__emisStaffList();true;');
+      emisRef.current?.injectJavaScript(staffListJs());
     });
   };
   const openArchive = () => {
@@ -1434,7 +1456,7 @@ function Main() {
     if (kind === 'staff') {
       whereThen(id => {
         if (id <= 0) return setPeople(p => ({ ...p, loading: false, error: id === 0 ? 'افتح المدرسة في EMIS («إدارة الطلاب») ثم اضغط مزامنة' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة' }));
-        emisRef.current?.injectJavaScript('window.__emisStaffList&&window.__emisStaffList();true;');
+        emisRef.current?.injectJavaScript(staffListJs());
       });
       return;
     }
@@ -1445,7 +1467,7 @@ function Main() {
     });
   };
   const onStaff = (raw: string) => {
-    let r: { running?: boolean; error?: string; rows?: { id: number; name: string; isTeacher: boolean; classification: string; status: string; type: string; job: string; rec?: unknown }[] };
+    let r: { running?: boolean; error?: string; rows?: { id: number; sig?: string; keep?: boolean; name: string; isTeacher: boolean; classification: string; status: string; type: string; job: string; rec?: unknown }[] };
     try {
       r = JSON.parse(raw);
     } catch {
@@ -1456,12 +1478,24 @@ function Main() {
       return setPeople(p => ({ ...p, loading: false, details: false, error: r.error || 'تعذّرت القراءة' }));
     }
     if (!r.rows) return;
+    // (v8.74) من لم يتغيّر: ملفه من المحفوظ في الهاتف — ومن قُرئ ملفه: يُحفظ مع بصمته
+    const ec = emisCache.current;
+    r.rows.forEach(e => {
+      if (!e.rec && ec.staff[e.id]) e.rec = ec.staff[e.id];
+    });
+    if (!r.running) {
+      const fresh = r.rows.filter(e => !e.keep && e.rec);
+      fresh.forEach(e => {
+        ec.staff[e.id] = e.rec;
+        if (e.sig) ec.staffSig = { ...(ec.staffSig || {}), [e.id]: e.sig };
+      });
+      if (fresh.length && !syncRef.current.running) saveEmisCacheSoon();
+    }
     const rows: PersonRow[] = r.rows.map(e => staffRow(e)).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
     setPeople(p => ({ ...p, loading: false, details: !!r.running, error: undefined, rows }));
     if (!r.running) {
       saveHome({ teachers: rows.filter(x => x.teacher).length, staff: rows.filter(x => !x.teacher).length });
       if (syncRef.current.running) {
-        r.rows.forEach(e => e.rec && (emisCache.current.staff[e.id] = e.rec));
         diffStaff(r.rows.map(e => ({ id: e.id, name: e.name })));
         syncStep('staff', 'ok', String(rows.length));
         syncLists();
@@ -1500,7 +1534,7 @@ function Main() {
     setSync(x => ({ ...x, running: false, error: undefined }));
     saveHome({ syncedAt: Date.now() });
     saveEmisCache();
-    toast('تمت المزامنة الشاملة من EMIS');
+    if (!syncQuiet.current) toast('تمت المزامنة من EMIS');
     if (attRef.current.stages.length) loadToday(true);
     else attLoadClasses();
   };
@@ -1512,7 +1546,7 @@ function Main() {
     const last = Math.max(homeCountsRef.current.syncedAt || 0, autoSyncAt.current);
     if (Date.now() - last < 15 * 60000) return;
     autoSyncAt.current = Date.now();
-    syncAll();
+    syncAll(true);
   };
   const autoSyncRef = useRef(autoSync);
   autoSyncRef.current = autoSync;
@@ -1526,13 +1560,16 @@ function Main() {
     return () => sub.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const syncAll = () => {
+  /* (v8.74) المزامنة الذكية: تُقرأ ملفات الجدد والمتغيّرين فقط، والمحفوظ يبقى. quiet = تلقائية مخفية */
+  const syncAll = (quiet = false) => {
     if (syncRef.current.running) return;
-    setSync(() => ({ running: true, steps: SYNC_STEPS.map(x => ({ ...x, st: 'wait' as SyncStep })) }));
+    syncQuiet.current = quiet === true;
+    setSync(() => ({ running: true, quiet: syncQuiet.current, steps: SYNC_STEPS.map(x => ({ ...x, st: 'wait' as SyncStep })) }));
     syncStep('students', 'run');
     withEmisData({
       force: true,
       live: true,
+      smart: true,
       onDone: res => {
         if (res.error) return syncFail('students', res.error);
         const rows = (res.rows || []).filter(r => !r.failed && r.id != null);
@@ -1540,8 +1577,14 @@ function Main() {
         if (peopleRef.current.kind === 'students') setPeople(p => ({ ...p, rows: studentRows(res.rows || []), school: res.school || p.school }));
         syncStep('students', 'ok', String(rows.length));
         diffStudents(res.rows || []);
-        syncStep('records', 'run', `0/${rows.length}`);
-        emisRef.current?.injectJavaScript(`window.__emisArchive&&window.__emisArchive('students',${JSON.stringify(rows.map(r => Number(r.id)))},false,'emis_syncrec_v1');true;`);
+        // (v8.74) ملفات الطلاب: الجدد والمتغيّرون ومن ليس ملفه محفوظاً — ومن خرج من المدرسة يُحذف ملفه من الهاتف
+        const c = emisCache.current;
+        const here = new Set(rows.map(r => Number(r.id)));
+        Object.keys(c.students).forEach(id => !here.has(Number(id)) && delete c.students[Number(id)]);
+        const fetched = new Set((res.fetched || []).map(Number));
+        const need = res.smart ? rows.map(r => Number(r.id)).filter(id => fetched.has(id) || !c.students[id]) : rows.map(r => Number(r.id));
+        syncStep('records', 'run', `0/${need.length}`);
+        emisRef.current?.injectJavaScript(`window.__emisArchive&&window.__emisArchive('students',${JSON.stringify(need)},false,'emis_syncrec_v1');true;`);
       },
     });
   };
@@ -1553,7 +1596,7 @@ function Main() {
         setPeople(p => ({ ...p, loading: false }));
         return syncFail('staff', id === 0 ? 'افتح المدرسة في EMIS ثم أعد المزامنة' : 'EMIS لا يرد — سجّل الدخول ثم أعد المحاولة');
       }
-      emisRef.current?.injectJavaScript('window.__emisStaffList&&window.__emisStaffList();true;');
+      emisRef.current?.injectJavaScript(staffListJs());
     });
   };
   const syncLists = () => {
@@ -1580,7 +1623,7 @@ function Main() {
       Object.entries(r.recs || {}).forEach(([id, rec]) => (c.students[Number(id)] = rec));
     }
     c.t = Date.now();
-    syncStep(key, 'ok', staff ? '' : `${Object.keys(r.recs || {}).length}${r.failed?.length ? ` · تعذّر ${r.failed.length}` : ''}`);
+    syncStep(key, 'ok', staff ? '' : `${Object.keys(r.recs || {}).length ? `${Object.keys(r.recs || {}).length} جديد/محدّث` : 'لا جديد'}${r.failed?.length ? ` · تعذّر ${r.failed.length}` : ''}`);
     if (staff) syncDone();
     else syncStaff();
   };
@@ -1701,7 +1744,7 @@ function Main() {
   };
   const personTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSaveResult = (raw: string) => {
-    let r: { id?: number; ok?: boolean; error?: string; data?: unknown; image?: string; hasImage?: boolean };
+    let r: { id?: number; kind?: string; ok?: boolean; error?: string; data?: unknown; image?: string; hasImage?: boolean };
     try {
       r = JSON.parse(raw);
     } catch {
@@ -1719,7 +1762,16 @@ function Main() {
           : p.rows;
       return { ...p, rows, one };
     });
-    if (r.ok) toast('تم الحفظ في EMIS');
+    if (r.ok) {
+      toast('تم الحفظ في EMIS');
+      // (v8.74) ما حفظته يُحدَّث في المحفوظ بالهاتف مباشرة، فلا يحتاج مزامنة
+      if (r.id && r.data && typeof r.data === 'object') {
+        const c = emisCache.current;
+        if (r.kind === 'staff') c.staff[r.id] = r.data;
+        else c.students[r.id] = r.data;
+        saveEmisCacheSoon();
+      }
+    }
   };
   // صورة من الهاتف (حد EMIS: 2 ميغابايت)
   const pickImage = async (): Promise<string | null> => {
