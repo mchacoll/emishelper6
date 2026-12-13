@@ -5,7 +5,7 @@ import { colors, ROW, themed } from './theme';
 import { Icon, type IconName, T } from './ui';
 
 export type HomeCounts = { students?: number; teachers?: number; staff?: number; syncedAt?: number };
-export type HomeKey = 'students' | 'teachers' | 'staff' | 'emis' | 'site' | 'tools' | 'settings' | 'archive' | 'services' | 'attendance' | 'stats' | 'cards' | 'transfersIn' | 'transfersOut';
+export type HomeKey = 'students' | 'teachers' | 'staff' | 'emis' | 'site' | 'tools' | 'settings' | 'archive' | 'services' | 'attendance' | 'grades' | 'stats' | 'cards' | 'transfersIn' | 'transfersOut';
 /** (v8.63) ملخص غياب اليوم */
 export type TodayAtt = { date: string; loading?: boolean; rooms: { taken?: boolean; absent?: number; error?: boolean }[] };
 export type SyncStep = 'wait' | 'run' | 'ok' | 'err';
@@ -115,6 +115,7 @@ export function HomeScreen(props: {
       <View style={[styles.grid, { gap: 8 }]}>
         <Tile small icon="archive-arrow-down" color={colors.orange} soft={colors.orangeSoft} title="الأرشفة" sub="PDF · Word" onPress={() => props.onGo('archive')} />
         <Tile small icon="calendar-check" color={colors.red} soft={colors.redSoft} title="الغياب" sub="إدخال · إنذارات" onPress={() => props.onGo('attendance')} />
+        <Tile small icon="playlist-edit" color={colors.green} soft={colors.greenSoft} title="الدرجات" sub="إدخال جماعي" onPress={() => props.onGo('grades')} />
         <Tile small icon="chart-box" color={colors.purple} soft={colors.purpleSoft} title="الإحصاء" sub="والتغييرات" onPress={() => props.onGo('stats')} />
         <Tile small icon="card-account-details" color={colors.blue} soft={colors.blueSoft} title="البطاقات" sub="المدرسية" onPress={() => props.onGo('cards')} />
       </View>

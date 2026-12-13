@@ -26,6 +26,7 @@ import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
 import { ServicesScreen, type EmisPage, type ServicesState } from './src/ServicesScreen';
 import { ABS_NO, ABS_YES, attChanges, AttendanceScreen, type AttRow, type AttStage, type AttState, type RecRow, ymd } from './src/AttendanceScreen';
+import { GradesScreen, gradeChanges, type GExam, type GRoom, type GRow, type GStage, type GSubject, type GradesState } from './src/GradesScreen';
 import { SchoolStatsScreen, type DiffPerson, type SyncDiff } from './src/SchoolStatsScreen';
 import { cardsHtml, statsHtml as schoolStatsHtml, warningsHtml, type StatBlock, type StatPerson } from './src/schoolDocs';
 import { HomeScreen, type HomeCounts, type HomeKey, type SyncState, type SyncStep } from './src/HomeScreen';
@@ -71,7 +72,7 @@ const K_SETTINGS = 'app_settings_v1';
 const K_STORE = 'gm_store_v1';
 /* (v8.65) نتائج EMIS التي يستلمها التطبيق مرة واحدة (سجلات كاملة، صور، قوائم): لا تُحفظ في مخزن السكربت
    — كان حفظها يكتب ميغابايتات في الهاتف مع كل رسالة ويُحمَّل في الصفحتين عند الفتح فيُبطئ المزامنة والحفظ */
-const APP_RESULT = new Set(['emis_add_v1', 'emis_save_v1', 'emis_arch_v1', 'emis_syncrec_v1', 'emis_menu_v1', 'emis_att_v1', 'emis_one_v1', 'emis_staff_v1', 'emis_rec_v1', 'emis_cache_v1', 'emis_roster_v1', 'emis_stats_v1', 'emis_move_v1', 'emis_place_v1', 'emis_fix_v1', 'emis_existing_v1', 'emis_audit_v1', 'emis_site_students_v1', 'emis_site_places_v1', 'emis_compare_v1', 'emis_markmany_v1', 'emis_transfers_v1']);
+const APP_RESULT = new Set(['emis_add_v1', 'emis_save_v1', 'emis_arch_v1', 'emis_syncrec_v1', 'emis_menu_v1', 'emis_att_v1', 'emis_grades_v1', 'emis_one_v1', 'emis_staff_v1', 'emis_rec_v1', 'emis_cache_v1', 'emis_roster_v1', 'emis_stats_v1', 'emis_move_v1', 'emis_place_v1', 'emis_fix_v1', 'emis_existing_v1', 'emis_audit_v1', 'emis_site_students_v1', 'emis_site_places_v1', 'emis_compare_v1', 'emis_markmany_v1', 'emis_transfers_v1']);
 const K_DONE_APP = 'app_done_keys_v1'; // الطلاب الذين سُجّلوا في EMIS (للتنبيه من التكرار)
 const K_EXCEL_APP = 'app_excel_v1';
 const K_OPS_APP = 'app_ops_v1'; // سجل العمليات
@@ -246,12 +247,16 @@ function Main() {
   const attRef = useRef(att);
   const setAtt = (f: (a: AttState) => AttState) => setAttState(a => (attRef.current = f(a)));
   const [today, setToday] = useState<{ date: string; loading?: boolean; rooms: { taken?: boolean; absent?: number; error?: boolean }[] } | null>(null);
+  // (v8.84) إدخال الدرجات الجماعي
+  const [grd, setGrdState] = useState<GradesState>({ visible: false, mode: 'all', stages: [], subjects: [], rooms: [], exams: [], rows: [], orig: {} });
+  const grdRef = useRef(grd);
+  const setGrd = (f: (g: GradesState) => GradesState) => setGrdState(g => (grdRef.current = f(g)));
   const [statsOn, setStatsOn] = useState(false);
   const [tr, setTr] = useState<TrState>({ visible: false, loading: false, tab: 'in' });
   const [statsBusy, setStatsBusy] = useState(false);
   const [diff, setDiff] = useState<SyncDiff | null>(null);
   const menuTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' | 'services' | 'attendance' | 'stats' | 'transfers' = showSettings
+  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' | 'services' | 'attendance' | 'grades' | 'stats' | 'transfers' = showSettings
     ? 'settings'
     : arch.visible
       ? 'archive'
@@ -261,6 +266,8 @@ function Main() {
           ? 'services'
           : att.visible
             ? 'attendance'
+            : grd.visible
+            ? 'grades'
             : statsOn
               ? 'stats'
               : tr.visible
@@ -1010,6 +1017,7 @@ function Main() {
             if (m.k === 'emis_syncrec_v1') return void (str && onSyncRec(str));
             if (m.k === 'emis_menu_v1') return void (str && onMenu(str));
             if (m.k === 'emis_att_v1') return void (str && onAtt(str));
+            if (m.k === 'emis_grades_v1') return void (str && onGrades(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
           }
@@ -1051,6 +1059,12 @@ function Main() {
           return true;
         }
         if (pageRef.current === 'home') return false;
+        if (pageRef.current === 'grades') {
+          const g = grdRef.current;
+          if (g.focus) { setGrd(x => ({ ...x, focus: undefined })); return true; }
+          grdClose(() => { setGrd(x => ({ ...x, visible: false })); setShowHome(true); });
+          return true;
+        }
         if (pageRef.current === 'attendance' || pageRef.current === 'stats' || pageRef.current === 'transfers') {
           const close = () => {
             setAtt(a => ({ ...a, visible: false }));
@@ -2731,6 +2745,101 @@ function Main() {
     }
   };
 
+  /* (v8.84) إدخال الدرجات الجماعي — نفس طلبات صفحة «إدخال الدرجات» في EMIS */
+  const grdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const grdCall = (action: string, args: Record<string, unknown>, onTimeout: () => void, ms = 45000) => {
+    if (grdTimer.current) clearTimeout(grdTimer.current);
+    grdTimer.current = setTimeout(onTimeout, ms);
+    emisRef.current?.injectJavaScript(`window.__emisGrades&&window.__emisGrades(${JSON.stringify(action)},${JSON.stringify(args)});true;`);
+  };
+  const grdClose = (go: () => void) => {
+    if (grdRef.current.saving) return;
+    if (gradeChanges(grdRef.current).length) {
+      Alert.alert('درجات غير مُرسَلة', 'لديك درجات لم تُرسَل إلى EMIS. الخروج سيتجاهلها.', [
+        { text: 'بقاء', style: 'cancel' },
+        { text: 'خروج', style: 'destructive', onPress: go },
+      ]);
+    } else go();
+  };
+  const grdLoadStages = () => {
+    setGrd(g => ({ ...g, loadingStages: true, error: undefined }));
+    grdCall('stages', {}, () => setGrd(g => (g.loadingStages ? { ...g, loadingStages: false, error: 'EMIS لا يرد — سجّل الدخول وافتح المدرسة ثم أعد المحاولة' } : g)));
+  };
+  const grdMaybeStudents = () => {
+    const g = grdRef.current;
+    if (!(g.stageId && g.subjId && g.roomId && g.examId)) return;
+    setGrd(x => ({ ...x, loadingStudents: true, rows: [], orig: {}, focus: undefined, error: undefined }));
+    grdCall('students', { stageId: g.stageId, subjectId: g.subjId, roomId: g.roomId, examId: g.examId, key: `${g.roomId}|${g.examId}` }, () => setGrd(x => (x.loadingStudents ? { ...x, loadingStudents: false, error: 'EMIS لا يرد — أعد المحاولة' } : x)));
+  };
+  const grdPickStage = (stageId: number) => {
+    setGrd(g => ({ ...g, stageId, subjId: undefined, roomId: undefined, examId: undefined, subjects: [], rooms: [], exams: [], rows: [], orig: {}, focus: undefined, loadingSubjects: true, error: undefined }));
+    grdCall('subjects', { stageId }, () => setGrd(g => (g.loadingSubjects ? { ...g, loadingSubjects: false, error: 'EMIS لا يرد — أعد المحاولة' } : g)));
+  };
+  const grdPickSubject = (subjId: number) => {
+    const g0 = grdRef.current;
+    setGrd(g => ({ ...g, subjId, roomId: undefined, examId: undefined, rooms: [], exams: [], rows: [], orig: {}, focus: undefined, loadingMeta: true, error: undefined }));
+    grdCall('meta', { stageId: g0.stageId, subjectId: subjId }, () => setGrd(g => (g.loadingMeta ? { ...g, loadingMeta: false, error: 'EMIS لا يرد — أعد المحاولة' } : g)));
+  };
+  const grdPickRoom = (roomId: number) => { setGrd(g => ({ ...g, roomId, rows: [], orig: {}, focus: undefined })); setTimeout(grdMaybeStudents, 0); };
+  const grdPickExam = (examId: number) => { setGrd(g => ({ ...g, examId, rows: [], orig: {}, focus: undefined })); setTimeout(grdMaybeStudents, 0); };
+  const grdSetGrade = (id: number, grade: string) => setGrd(g => ({ ...g, rows: g.rows.map(r => (r.id === id ? { ...r, grade } : r)) }));
+  const grdFocus = (id?: number) => setGrd(g => ({ ...g, focus: id }));
+  const grdSave = () => {
+    const g = grdRef.current;
+    const exam = g.exams.find(e => e.id === g.examId);
+    const changed = gradeChanges(g);
+    if (!exam || !changed.length || g.saving) return;
+    const send = () => {
+      setGrd(x => ({ ...x, saving: true, focus: undefined }));
+      grdCall('save', { stageId: g.stageId, subjectId: g.subjId, roomId: g.roomId, examId: g.examId, max: exam.max, changes: changed.map(r => ({ id: r.id, grade: r.grade })), key: `${g.roomId}|${g.examId}` }, () => setGrd(x => (x.saving ? { ...x, saving: false, error: 'EMIS لا يرد — أعد المحاولة' } : x)), 120000);
+    };
+    Alert.alert('تأكيد الإرسال إلى EMIS', `سيتم إرسال ${changed.length} درجة إلى EMIS نهائياً. متابعة؟`, [
+      { text: 'إلغاء', style: 'cancel' },
+      { text: 'نعم، أرسِل', onPress: send },
+    ]);
+  };
+  const onGrades = (raw: string) => {
+    let r: { action?: string; key?: string; error?: string; stages?: GStage[]; subjects?: GSubject[]; rooms?: GRoom[]; exams?: GExam[]; rows?: GRow[]; ok?: number; failed?: number; failures?: string[]; stageId?: number; subjectId?: number };
+    try { r = JSON.parse(raw); } catch { return; }
+    if (grdTimer.current) clearTimeout(grdTimer.current);
+    const g = grdRef.current;
+    const mkOrig = (rows: GRow[]) => Object.fromEntries(rows.map(rr => [rr.id, rr.grade])) as Record<number, string>;
+    if (r.action === 'stages') {
+      if (r.error || !r.stages) return setGrd(x => ({ ...x, loadingStages: false, error: r.error || 'تعذّرت قراءة الصفوف' }));
+      return setGrd(x => ({ ...x, loadingStages: false, stages: r.stages! }));
+    }
+    if (r.action === 'subjects') {
+      if (r.stageId !== g.stageId) return;
+      if (r.error || !r.subjects) return setGrd(x => ({ ...x, loadingSubjects: false, error: r.error || 'تعذّرت قراءة المواد' }));
+      return setGrd(x => ({ ...x, loadingSubjects: false, subjects: r.subjects! }));
+    }
+    if (r.action === 'meta') {
+      if (r.subjectId !== g.subjId) return;
+      if (r.error) return setGrd(x => ({ ...x, loadingMeta: false, error: r.error }));
+      return setGrd(x => ({ ...x, loadingMeta: false, rooms: r.rooms || [], exams: r.exams || [] }));
+    }
+    if (r.action === 'students') {
+      if (r.key !== `${g.roomId}|${g.examId}`) return;
+      if (r.error) return setGrd(x => ({ ...x, loadingStudents: false, error: r.error }));
+      const rows = (r.rows || []) as GRow[];
+      return setGrd(x => ({ ...x, loadingStudents: false, rows, orig: mkOrig(rows) }));
+    }
+    if (r.action === 'save') {
+      if (r.error) { setGrd(x => ({ ...x, saving: false })); return void Alert.alert('لم تُحفظ الدرجات', r.error); }
+      const rows = (r.rows || []) as GRow[];
+      setGrd(x => ({ ...x, saving: false, savedAt: Date.now(), ...(rows.length ? { rows, orig: mkOrig(rows) } : {}) }));
+      const okN = r.ok || 0, badN = r.failed || 0;
+      if (badN) Alert.alert(`أُرسلت ${okN} · فشلت ${badN}`, (r.failures || []).join('\n') || 'بعض الدرجات لم تُقبل في EMIS');
+      else toast(`تم حفظ ${okN} درجة في EMIS`);
+      return;
+    }
+  };
+  const openGrades = () => {
+    setShowSettings(false);
+    setGrd(g => ({ ...g, visible: true }));
+    if (!grdRef.current.stages.length) grdLoadStages();
+  };
+
   /* (v8.63) الإحصاء من بيانات المزامنة */
   const staffNames = useRef<Record<number, string>>({});
   useEffect(() => {
@@ -2961,6 +3070,7 @@ function Main() {
       setArch(a => (a.visible && !a.running ? { ...a, visible: false } : a));
       setServices(x => (x.visible ? { ...x, visible: false } : x));
       setAtt(a => (a.visible ? { ...a, visible: false } : a));
+      setGrd(g => (g.visible ? { ...g, visible: false, focus: undefined } : g));
       setStatsOn(false);
       setTr(t => (t.visible ? { ...t, visible: false } : t));
     };
@@ -2980,6 +3090,7 @@ function Main() {
     }
     if (k === 'services') return openServices();
     if (k === 'attendance') return openAttendance();
+    if (k === 'grades') return openGrades();
     if (k === 'stats') return setStatsOn(true);
     if (k === 'transfersIn' || k === 'transfersOut') {
       setTr(t => ({ ...t, visible: true, tab: k === 'transfersIn' ? 'in' : 'out' }));
@@ -3145,6 +3256,24 @@ function Main() {
               onReloadClasses={attLoadClasses}
               onLoadRecord={attLoadRecord}
               onLetter={attLetters}
+            />
+          </View>
+        ) : null}
+        {grd.visible ? (
+          <View style={[styles.stacked, { zIndex: 20.4, elevation: 20.4, backgroundColor: colors.bg }]}>
+            <GradesScreen
+              state={grd}
+              school={roster.school}
+              onBack={() => grdClose(() => goHome('home'))}
+              onChange={c => setGrd(g => ({ ...g, ...c }))}
+              onReloadStages={grdLoadStages}
+              onPickStage={grdPickStage}
+              onPickSubject={grdPickSubject}
+              onPickRoom={grdPickRoom}
+              onPickExam={grdPickExam}
+              onSetGrade={grdSetGrade}
+              onFocus={grdFocus}
+              onSave={grdSave}
             />
           </View>
         ) : null}

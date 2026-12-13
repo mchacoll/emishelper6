@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.80.0
+// @version      8.84.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -4480,6 +4480,107 @@
             const j = await emisApi('/DailyAbsence/GetAllStudentsWithTotalAbsencesBySchool?' + qs({ schoolId, page: 1, rowsPerPage: 5000, sortBy: 'totalAbsences', sortOrder: 'desc' }));
             const arr = Array.isArray(j) ? j : (j && j.data) || [];
             return out({ rows: arr.map(r => ({ id: r.studentId ?? r.id, name: r.name || '', stage: r.stage || '', absences: Number(r.totalAbsences) || 0, leaves: Number(r.totalLeaves) || 0, overallLeaves: Number(r.overallLeavesTotal) || 0, sessions: String(r.totalSessionAbsenseString || ''), fail: !!r.failByAbsenceThreshold, status: String(r.studentStatus || '') })) });
+          }
+          throw new Error('طلب غير معروف');
+        } catch (e) {
+          out({ key: a && a.key, error: (e && e.message) || String(e) });
+        }
+      })();
+      return true;
+    };
+
+    /* (v8.84) إدخال الدرجات الجماعي — نفس طلبات صفحة «إدخال الدرجات» في EMIS:
+       getschoolstages / getsubjectsselect / getClassRooms / examscore/getexamsformarks
+       / examscore/getstudentswithgrades / examscore/updateexamgrade (درجة = رقم أو «غ» غائب أو «م» مؤجّل) */
+    const GRD_CALC = ['معدل النصف الاول', 'معدل النصف الثاني', 'معدل السعي السنوي', 'نتيجة امتحان نهائية', 'الدرجة النهائية'];
+    const grdNorm = t => String(t || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/\s+/g, '').toLowerCase();
+    const grdExam = x => {
+      const id = Number(x.id ?? x.examId ?? x.exam_id ?? x.value) || 0;
+      const name = String(x.displayName || x.label || x.name || x.text || id);
+      const max = Number(x.maxAllowedGrade ?? x.max ?? 100) || 100;
+      const op = x.type && typeof x.type === 'object' ? String(x.type.operation || '').trim() : '';
+      const n = grdNorm(name);
+      const calc = !!op || GRD_CALC.some(c => n.includes(grdNorm(c))) || n.includes('finalresult') || n.includes('finalgrade') || n.includes('average');
+      return { id, name, max, calc };
+    };
+    const grdGradeOf = (stu, examId) => {
+      const arr = stu.grades || stu.examScores || stu.examGrades || stu.scores || stu.marks;
+      if (Array.isArray(arr)) {
+        for (const it of arr) {
+          if (!it || typeof it !== 'object') continue;
+          const eid = it.examId ?? it.exam_id ?? it.examID ?? it.exam ?? it.markId ?? it.id;
+          if (String(eid).trim() === String(examId).trim()) {
+            const v = it.grade ?? it.score ?? it.mark ?? it.markScore ?? it.scoreValue ?? it.value;
+            return v == null ? '' : String(v).trim();
+          }
+        }
+      }
+      return '';
+    };
+    const grdName = s => String(s.name || s.studentName || s.fullName || s.displayName || ('#' + (s.id ?? ''))).trim();
+    const grdStudents = async (schoolId, stageId, subjectId, roomId, examId) => {
+      const raw = unwrap(await emisApi('/examscore/getstudentswithgrades?' + qs({ schoolId, stageId, subjectId, classroomId: Number(roomId) > 0 ? roomId : undefined })));
+      const arr = Array.isArray(raw) ? raw : [];
+      return arr.map(s => ({ id: Number(s.id) || 0, name: grdName(s), grade: grdGradeOf(s, examId) })).filter(r => r.id > 0);
+    };
+    window.__emisGrades = (action, a) => {
+      userBusy(); // المزامنة تنتظر حتى ينتهي عملك
+      (async () => {
+        const out = o => { if (!o.running) userDone(); gmSet('emis_grades_v1', JSON.stringify({ action, ...o, t: Date.now() })); };
+        try {
+          a = a || {};
+          const schoolId = String(a.schoolId || attSchool());
+          if (!schoolId) throw new Error('افتح المدرسة في EMIS («إدارة الطلاب») ثم أعد المحاولة');
+          if (action === 'stages') {
+            const stages = (await optList('/selectoption/getschoolstages/' + schoolId)).map(x => ({ id: Number(oVal(x)), name: oTxt(x) })).filter(x => x.id > 0);
+            if (!stages.length) throw new Error('لا توجد صفوف مسجّلة لهذه المدرسة في EMIS');
+            return out({ stages });
+          }
+          if (action === 'subjects') {
+            const subjects = (await optList('/subject/getsubjectsselect?' + qs({ stageId: a.stageId, schoolId }))).map(x => ({ id: Number(oVal(x)), name: oTxt(x) })).filter(x => x.id > 0);
+            if (!subjects.length) throw new Error('لا توجد مواد لهذا الصف في EMIS');
+            return out({ stageId: a.stageId, subjects });
+          }
+          if (action === 'meta') {
+            let rooms = [];
+            try { rooms = (await optList('/selectoption/getClassRooms?' + qs({ stageId: a.stageId, schoolId, subjectId: a.subjectId }))).map(x => ({ id: Number(oVal(x)), name: oTxt(x) })).filter(x => x.id > 0); } catch { rooms = []; }
+            // (بلا شعب) الصف كامل: رقم سالب = بلا شعبة (يُحذف classroomId عند الجلب)
+            if (!rooms.length) rooms = [{ id: -Number(a.stageId), name: 'الصف كامل' }];
+            const raw = await emisApi('/examscore/getexamsformarks?' + qs({ schoolId, stageId: a.stageId, subjectId: a.subjectId }));
+            let rawExams = raw;
+            if (raw && typeof raw === 'object' && !Array.isArray(raw)) rawExams = raw.exams || (raw.data && (raw.data.exams || raw.data)) || raw;
+            const exams = (Array.isArray(rawExams) ? rawExams : []).map(grdExam).filter(x => x.id > 0);
+            if (!exams.length) throw new Error('لا توجد امتحانات مفتوحة لهذه المادة في EMIS');
+            return out({ stageId: a.stageId, subjectId: a.subjectId, rooms, exams });
+          }
+          if (action === 'students') {
+            const rows = await grdStudents(schoolId, a.stageId, a.subjectId, a.roomId, a.examId);
+            return out({ key: a.key, rows });
+          }
+          if (action === 'save') {
+            const examId = Number(a.examId) || 0;
+            const max = Number(a.max) || 100;
+            const changes = Array.isArray(a.changes) ? a.changes : [];
+            let ok = 0, failed = 0;
+            const failures = [];
+            for (const ch of changes) {
+              const sid = Number(ch.id) || 0;
+              if (!sid) { failed++; continue; }
+              const rawv = String(ch.grade == null ? '' : ch.grade).trim();
+              let grade;
+              if (rawv === 'م' || rawv === 'غ') grade = rawv;
+              else if (rawv === '') { failed++; failures.push('#' + sid + ': فارغ'); continue; }
+              else {
+                const num = Number(rawv.replace(/[^\d.]/g, ''));
+                if (!isFinite(num) || num < 0 || num > max) { failed++; failures.push('#' + sid + ': «' + rawv + '» غير صالحة (٠–' + max + ' أو غ/م)'); continue; }
+                grade = num;
+              }
+              try { await emisSend('POST', '/examscore/updateexamgrade', { studentId: sid, examId, grade }); ok++; }
+              catch (e) { failed++; failures.push('#' + sid + ': ' + ((e && e.message) || 'فشل')); }
+            }
+            let rows = [];
+            try { rows = await grdStudents(schoolId, a.stageId, a.subjectId, a.roomId, examId); } catch { /* ignore */ }
+            return out({ key: a.key, ok, failed, failures: failures.slice(0, 5), rows });
           }
           throw new Error('طلب غير معروف');
         } catch (e) {
