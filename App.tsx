@@ -186,7 +186,7 @@ function Main() {
   const emisCacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveEmisCacheSoon = () => {
     if (emisCacheTimer.current) clearTimeout(emisCacheTimer.current);
-    emisCacheTimer.current = setTimeout(() => saveEmisCache(), 3000);
+    emisCacheTimer.current = setTimeout(() => saveEmisCache(), 8000);
   };
   /** (v8.74) قائمة الموظفين: تُرسل بصمات المحفوظين فلا يُعاد قراءة ملف من لم يتغيّر */
   const staffListJs = () => {
@@ -402,7 +402,7 @@ function Main() {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       AsyncStorage.setItem(K_STORE, JSON.stringify(store.current)).catch(() => {});
-    }, 400);
+    }, 1500); // (v8.76) حفظ أقل تكراراً
   }, []);
 
   const saveSettings = useCallback((next: Settings) => {

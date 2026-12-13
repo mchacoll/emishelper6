@@ -27,10 +27,11 @@ function getKey(): Promise<AESEncryptionKey | null> {
           if ((await SecureStore.getItemAsync(KEY_NAME)) !== (await k.encoded('base64'))) return null;
         }
         // فحص ذاتي: تشفير ثم فك نص عربي؛ إن فشل لا نشفّر شيئاً في هذا الهاتف (البيانات تبقى كما هي)
-        const probe = 'فحص ✓ 123';
-        const sealed = await aesEncryptAsync(utf8Encode(probe), k);
-        const back = (await aesDecryptAsync(AESSealedData.fromCombined(await sealed.combined('base64')), k)) as Uint8Array;
-        if (utf8Decode(back) !== probe) return null;
+        const probe = 'فحص ✓ 123 😀';
+        if (!FAST) return k; // فك المحفوظ القديم فقط، بلا تشفير جديد
+        const sealed = await aesEncryptAsync(textToB64(probe), k);
+        const back = (await aesDecryptAsync(AESSealedData.fromCombined(await sealed.combined('base64')), k, { output: 'base64' })) as string;
+        if (b64ToText(back) !== probe) return null;
         return k;
       } catch {
         keyP = null; // نحاول مرة أخرى في الاستدعاء التالي
@@ -82,12 +83,20 @@ export function utf8Decode(b: Uint8Array): string {
   return parts.join('');
 }
 
+/* (v8.76) التحويل نص ↔ UTF-8 بدوال المحرّك الأصلية (سريعة جداً) بدل حلقة JavaScript حرفاً حرفاً،
+   التي كانت تجمّد التطبيق ثوانيَ مع البيانات الكبيرة على الهاتف. النتيجة نفس البايتات (متوافقة مع المحفوظ) */
+type G = { btoa?: (s: string) => string; atob?: (s: string) => string; escape?: (s: string) => string; unescape?: (s: string) => string };
+const g = globalThis as unknown as G;
+const FAST = typeof g.btoa === 'function' && typeof g.atob === 'function' && typeof g.escape === 'function' && typeof g.unescape === 'function';
+const textToB64 = (t: string) => g.btoa!(g.unescape!(encodeURIComponent(t)));
+const b64ToText = (b: string) => decodeURIComponent(g.escape!(g.atob!(b)));
+
 /** نص ← نص مشفّر. إن تعذّر التشفير (هاتف بلا Keystore) يُرجع النص كما هو */
 export async function seal(text: string): Promise<string> {
   const key = await getKey();
-  if (!key) return text;
+  if (!key || !FAST) return text; // بدون الدوال السريعة لا نشفّر (أفضل من تجميد التطبيق)
   try {
-    const sealed = await aesEncryptAsync(utf8Encode(text), key);
+    const sealed = await aesEncryptAsync(textToB64(text), key);
     return PREFIX + (await sealed.combined('base64'));
   } catch {
     return text;
@@ -101,14 +110,18 @@ export async function open(v: string | null): Promise<string | null> {
   const key = await getKey();
   if (!key) return null;
   try {
-    const bytes = (await aesDecryptAsync(AESSealedData.fromCombined(v.slice(PREFIX.length)), key)) as Uint8Array;
-    return utf8Decode(bytes);
+    const sealed = AESSealedData.fromCombined(v.slice(PREFIX.length));
+    if (FAST) return b64ToText((await aesDecryptAsync(sealed, key, { output: 'base64' })) as string);
+    return utf8Decode((await aesDecryptAsync(sealed, key)) as Uint8Array);
   } catch {
     return null;
   }
 }
 
 const isPlain = (k: string) => PLAIN.has(k);
+
+// (v8.76) آخر قيمة كُتبت لكل مفتاح: لا تُعاد كتابة (ولا تشفير) قيمة لم تتغير
+const lastWritten = new Map<string, string>();
 
 /** بديل AsyncStorage بنفس الشكل: يشفّر عند الكتابة ويفكّ عند القراءة */
 const SecureStorage = {
@@ -125,9 +138,17 @@ const SecureStorage = {
     return open(raw);
   },
   async setItem(k: string, v: string): Promise<void> {
-    await RawStorage.setItem(k, isPlain(k) ? v : await seal(v));
+    if (lastWritten.get(k) === v) return;
+    lastWritten.set(k, v);
+    try {
+      await RawStorage.setItem(k, isPlain(k) ? v : await seal(v));
+    } catch (e) {
+      lastWritten.delete(k);
+      throw e;
+    }
   },
   removeItem(k: string): Promise<void> {
+    lastWritten.delete(k);
     return RawStorage.removeItem(k);
   },
   async multiGet(keys: readonly string[]): Promise<[string, string | null][]> {
