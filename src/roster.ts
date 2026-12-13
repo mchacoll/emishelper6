@@ -100,7 +100,19 @@ export function statsFromRows(rows: RosterRow[]) {
 /** (v8.37) مفتاح ترتيب أبجدي عربي من الألف إلى الياء (لا يعتمد على لغة الهاتف):
     توحيد الهمزات (أ إ آ ← ا، ؤ ← و، ئ ى ← ي)، ة ← ه، حذف الحركات والتطويل، والحروف الفارسية/الكردية.
     بعد التوحيد يطابق ترتيبُ رموز الحروف ترتيبَ الأبجدية: ا ب ت ث ج ح خ د ذ ر ز س ش ص ض ط ظ ع غ ف ق ك ل م ن ه و ي */
-export const arKey = (s: string) =>
+const AR_KEYS = new Map<string, string>();
+// (v8.81) النتيجة محفوظة: الترتيب يستدعيه آلاف المرات لنفس الأسماء
+export const arKey = (s: string) => {
+  const k = String(s || '');
+  let v = AR_KEYS.get(k);
+  if (v === undefined) {
+    if (AR_KEYS.size > 20000) AR_KEYS.clear();
+    v = arKeyRaw(k);
+    AR_KEYS.set(k, v);
+  }
+  return v;
+};
+const arKeyRaw = (s: string) =>
   String(s || '')
     .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
     .replace(/[أإآٱ]/g, 'ا')
