@@ -72,7 +72,7 @@ const K_SETTINGS = 'app_settings_v1';
 const K_STORE = 'gm_store_v1';
 /* (v8.65) نتائج EMIS التي يستلمها التطبيق مرة واحدة (سجلات كاملة، صور، قوائم): لا تُحفظ في مخزن السكربت
    — كان حفظها يكتب ميغابايتات في الهاتف مع كل رسالة ويُحمَّل في الصفحتين عند الفتح فيُبطئ المزامنة والحفظ */
-const APP_RESULT = new Set(['emis_add_v1', 'emis_save_v1', 'emis_arch_v1', 'emis_syncrec_v1', 'emis_menu_v1', 'emis_att_v1', 'emis_grades_v1', 'emis_one_v1', 'emis_staff_v1', 'emis_rec_v1', 'emis_cache_v1', 'emis_roster_v1', 'emis_stats_v1', 'emis_move_v1', 'emis_place_v1', 'emis_fix_v1', 'emis_existing_v1', 'emis_audit_v1', 'emis_site_students_v1', 'emis_site_places_v1', 'emis_compare_v1', 'emis_markmany_v1', 'emis_transfers_v1']);
+const APP_RESULT = new Set(['emis_add_v1', 'emis_save_v1', 'emis_arch_v1', 'emis_syncrec_v1', 'emis_menu_v1', 'emis_att_v1', 'emis_grades_v1', 'emis_logo_v1', 'emis_one_v1', 'emis_staff_v1', 'emis_rec_v1', 'emis_cache_v1', 'emis_roster_v1', 'emis_stats_v1', 'emis_move_v1', 'emis_place_v1', 'emis_fix_v1', 'emis_existing_v1', 'emis_audit_v1', 'emis_site_students_v1', 'emis_site_places_v1', 'emis_compare_v1', 'emis_markmany_v1', 'emis_transfers_v1']);
 const K_DONE_APP = 'app_done_keys_v1'; // الطلاب الذين سُجّلوا في EMIS (للتنبيه من التكرار)
 const K_EXCEL_APP = 'app_excel_v1';
 const K_OPS_APP = 'app_ops_v1'; // سجل العمليات
@@ -1019,6 +1019,7 @@ function Main() {
             if (m.k === 'emis_menu_v1') return void (str && onMenu(str));
             if (m.k === 'emis_att_v1') return void (str && onAtt(str));
             if (m.k === 'emis_grades_v1') return void (str && onGrades(str));
+            if (m.k === 'emis_logo_v1') return void (str && onSchoolLogo(str));
             // نتيجة EMIS لا تُرسل لموقع الطلاب (حتى لا يحدد «تمت المراجعة» لطالب آخر مفتوح هناك)
             if (m.k === K_STATUS) return void (str && onEmisStatus(str));
           }
@@ -2146,6 +2147,24 @@ function Main() {
   const clearQeedLogo = () => {
     qeedLogoSave(qeedSchool.current, undefined);
     setQeed(q => ({ ...q, logo: undefined }));
+  };
+  const logoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fetchQeedLogo = () => {
+    if (qeedSchool.current <= 0) return void Alert.alert('شعار المدرسة', 'افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
+    setQeed(q => ({ ...q, logoBusy: true }));
+    if (logoTimer.current) clearTimeout(logoTimer.current);
+    logoTimer.current = setTimeout(() => setQeed(q => (q.logoBusy ? { ...q, logoBusy: false, error: undefined } : q)), 45000);
+    emisRef.current?.injectJavaScript('window.__emisSchoolLogo&&window.__emisSchoolLogo();true;');
+  };
+  const onSchoolLogo = (raw: string) => {
+    let r: { logo?: string; png?: boolean; error?: string };
+    try { r = JSON.parse(raw); } catch { return; }
+    if (logoTimer.current) clearTimeout(logoTimer.current);
+    if (r.error || !r.logo) { setQeed(q => ({ ...q, logoBusy: false })); return void Alert.alert('شعار EMIS', r.error || 'تعذّر جلب الشعار — يمكنك رفعه يدوياً'); }
+    const logo: QeedLogo = { b64: r.logo, png: !!r.png };
+    qeedLogoSave(qeedSchool.current, logo);
+    setQeed(q => ({ ...q, logo, logoBusy: false }));
+    toast('تم جلب شعار المدرسة من EMIS');
   };
   /* معاينة: صفحة واحدة (أول طالب) بالشكل الحقيقي قبل إنشاء السجل كاملاً */
   const previewQeed = () => {
@@ -3591,6 +3610,7 @@ function Main() {
         onClear={clearQeed}
         onMake={makeQeed}
         onPickLogo={pickQeedLogo}
+        onFetchLogo={fetchQeedLogo}
         onClearLogo={clearQeedLogo}
         onPreview={previewQeed}
         onStyle={st => {

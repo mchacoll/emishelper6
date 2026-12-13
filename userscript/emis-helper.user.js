@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.84.0
+// @version      8.86.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -4023,6 +4023,41 @@
         return await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(String(fr.result || '')); fr.onerror = () => res(''); fr.readAsDataURL(b); });
       } catch { return ''; }
     }
+
+    /* (v8.86) جلب شعار المدرسة من EMIS: معلومات المدرسة ← رابط الشعار ← base64 (لسجل الدرجات) */
+    window.__emisSchoolLogo = () => {
+      userBusy();
+      (async () => {
+        const out = o => { userDone(); gmSet('emis_logo_v1', JSON.stringify({ ...o, t: Date.now() })); };
+        try {
+          const schoolId = attSchool();
+          if (!schoolId) throw new Error('افتح المدرسة في EMIS («إدارة الطلاب») أولاً');
+          const en = unwrap(await emisApi('/ministryentity/getministryentityinformation/' + schoolId));
+          const isImg = v => typeof v === 'string' && (/\.(png|jpe?g)(\?|$)/i.test(v) || /\/(uploads|files|media|images?)\//i.test(v));
+          const seen = new Set();
+          const scan = (o, depth) => {
+            if (!o || typeof o !== 'object' || depth > 4 || seen.has(o)) return '';
+            seen.add(o);
+            const keys = Object.keys(o);
+            for (const k of keys) { const v = o[k]; if (isImg(v) && /(logo|شعار)/i.test(k)) return v; }
+            for (const k of keys) { const v = o[k]; if (isImg(v) && /(image|photo|img)/i.test(k)) return v; }
+            for (const k of keys) { const v = o[k]; if (isImg(v)) return v; }
+            for (const k of keys) { const v = o[k]; if (v && typeof v === 'object') { const r = scan(v, depth + 1); if (r) return r; } }
+            return '';
+          };
+          const url = scan(en, 0);
+          if (!url) throw new Error('لم أجد شعاراً لهذه المدرسة في EMIS — ارفعه يدوياً');
+          const dataUrl = await readImage(url);
+          if (!dataUrl) throw new Error('تعذّر تنزيل الشعار من EMIS (قد يكون كبيراً) — ارفعه يدوياً');
+          const mm = String(dataUrl).match(/^data:([^;]+);base64,(.*)$/);
+          if (!mm || !mm[2]) throw new Error('صيغة الشعار غير مدعومة — ارفعه يدوياً');
+          out({ logo: mm[2], png: /png/i.test(mm[1]) });
+        } catch (e) {
+          out({ error: (e && e.message) || String(e) });
+        }
+      })();
+      return true;
+    };
 
     /* (v8.58) حفظ تعديل شخص واحد في EMIS بعد موافقة المستخدم في التطبيق.
        يُعاد قراءة السجل من EMIS، تُطبّق الحقول المعدّلة فقط، ثم يُرسل بنفس طريقة صفحة EMIS نفسها:

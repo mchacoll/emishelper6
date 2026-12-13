@@ -18,6 +18,7 @@ export type QeedState = {
   busy: boolean;
   style: QeedStyle;
   logo?: { b64: string; png?: boolean };
+  logoBusy?: boolean;
   report?: { title: string; text: string; counts: { name: number; room: number; noQeed: number; notInEmis: number } };
 };
 
@@ -29,6 +30,7 @@ export function QeedScreen(props: {
   onMake: (gk: string, rk: string | null) => void;
   onShareReport: () => void;
   onPickLogo: () => void;
+  onFetchLogo: () => void;
   onClearLogo: () => void;
   onPreview: () => void;
   onStyle: (s: QeedStyle) => void;
@@ -87,12 +89,13 @@ export function QeedScreen(props: {
                   )}
                   <View style={{ flex: 1, gap: 6 }}>
                     <T style={{ fontSize: 12, color: colors.muted, lineHeight: 18 }}>
-                      {s.logo?.b64 ? 'يظهر الشعار في أعلى وسط كل صفحة (نفس مكان شعار ئازادي).' : 'ارفع شعار مدرستك ليظهر في أعلى وسط كل صفحة. يُفضَّل شعار مربّع (PNG أو JPG). يبقى في هاتفك فقط.'}
+                      {s.logo?.b64 ? 'يظهر الشعار في أعلى وسط كل صفحة (نفس مكان شعار ئازادي).' : 'اجلب شعار مدرستك من EMIS مباشرة، أو ارفعه يدوياً. يظهر في أعلى وسط كل صفحة ويبقى في هاتفك فقط.'}
                     </T>
                     <View style={{ flexDirection: ROW, gap: 8 }}>
-                      <Button kind="primary" icon="upload" label={s.logo?.b64 ? 'تغيير الشعار' : 'رفع شعار'} onPress={props.onPickLogo} disabled={s.busy} compact style={{ flex: 1 }} />
-                      {s.logo?.b64 ? <Button kind="soft" icon="delete-outline" label="إزالة" onPress={props.onClearLogo} disabled={s.busy} compact /> : null}
+                      <Button kind="primary" icon="cloud-download" label={s.logoBusy ? 'جارٍ الجلب…' : 'جلب من EMIS'} onPress={props.onFetchLogo} disabled={s.busy || s.logoBusy} compact style={{ flex: 1 }} />
+                      <Button kind="soft" icon="upload" label="رفع يدوي" onPress={props.onPickLogo} disabled={s.busy || s.logoBusy} compact />
                     </View>
+                    {s.logo?.b64 ? <Button kind="soft" icon="delete-outline" label="إزالة الشعار" onPress={props.onClearLogo} disabled={s.busy || s.logoBusy} compact /> : null}
                   </View>
                 </View>
               </Card>
