@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.64.0
+// @version      8.65.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3767,6 +3767,7 @@
        فتفتح الكشوفات وكشف الهاتف والبطاقة والإحصاء فوراً بدون فحص ظاهر */
     let rosterBusy = false;
     // (v8.45) quick = مزامنة سريعة: الطلاب الموجودون من النسخة المحفوظة، وتفاصيل الطلاب الجدد فقط تُقرأ من EMIS
+    const recMem = () => (window.__emisRecMem = window.__emisRecMem || new Map());
     async function rosterApi(key, quick) {
       key = key || 'emis_roster_v1';
       const sm0 = location.pathname.match(/schools\/(\d+)/);
@@ -3821,6 +3822,8 @@
             try {
               const st = unwrap(await emisApi('/student/getstudent/' + sum.id));
               if (!st || !st.id) throw new Error('empty');
+              // (v8.65) يُحتفظ بالسجل في ذاكرة الصفحة فلا يُقرأ مرة ثانية في خطوة «ملفات الطلاب»
+              recMem().set('s' + st.id, { t: Date.now(), d: st });
               const a = st.address || {};
               const phone = [st.homePhoneNumber, a.mobilePhoneNumber, st.mobilePhoneNumber, a.homePhoneNumber]
                 .map(v => clean(String(v ?? ''))).find(v => v && v !== 'null' && v !== '-') || '';
@@ -3847,10 +3850,10 @@
             }
             done++;
             if (done % 5 === 0 || done === list.length) out({ running: true, done, total: list.length });
-            await new Promise(r => setTimeout(r, 60));
           }
         };
-        await Promise.all([worker(), worker(), worker()]);
+        // (v8.65) 6 في كل مرة وبدون انتظار بين الطلبات
+        await Promise.all(Array.from({ length: 6 }, worker));
         if (!window.__emisRosterStop) { try { localStorage.setItem(seedKey, JSON.stringify(rows.filter(r => !r.failed))); } catch { /* ignore */ } }
         out({ running: false, done, total: list.length, failed, stopped: !!window.__emisRosterStop, rows, school });
       } catch (e) {
@@ -3898,7 +3901,7 @@
               try { r.rec = unwrap(await emisApi('/employee/getemployee/' + r.id)); } catch { /* ignore */ }
             }
           };
-          await Promise.all([worker(), worker(), worker(), worker()]);
+          await Promise.all(Array.from({ length: 8 }, worker)); // (v8.65) 8 بدل 4
           out({ running: false, rows });
         } catch (e) {
           out({ running: false, error: (e && e.message) || String(e) });
@@ -4083,14 +4086,16 @@
           out({ running: true, done: 0, total: list.length });
           const names = ['Gender', 'IdentificationType', 'بلد الولادة', 'بلد الإصدار', 'لغة', 'فصيلة الدم', 'الديانة', 'الحالة الاجتماعية', staff ? 'نوع الوظيفة' : 'حالة الاقتصادية', ...(staff ? ['تحصیل الدراسي', 'الإختصاص'] : [])];
           const opts = {};
-          for (const n of names) opts[n] = await optMap(n);
+          await Promise.all(names.map(async n => { opts[n] = await optMap(n); })); // (v8.65) معاً
           const recs = {}, images = {}, failed = [];
           let k = 0, done = 0, last = 0;
           const worker = async () => {
             while (k < list.length && !archStop) {
               const id = list[k++];
               try {
-                const d = unwrap(await emisApi((staff ? '/employee/getemployee/' : '/student/getstudent/') + id));
+                // (v8.65) المزامنة: سجل الطالب المقروء قبل دقائق في خطوة الطلاب يُستعمل مباشرة
+                const mem = key === 'emis_syncrec_v1' && !staff ? recMem().get('s' + id) : null;
+                const d = mem && Date.now() - mem.t < 15 * 60000 ? mem.d : unwrap(await emisApi((staff ? '/employee/getemployee/' : '/student/getstudent/') + id));
                 if (!d || d.id == null) throw new Error('x');
                 recs[id] = d;
                 if (photos) { const im = await readImage(imgUrlOf(d)); if (im) images[id] = im; }
@@ -4099,7 +4104,7 @@
               if (Date.now() - last > 700) { last = Date.now(); out({ running: true, done, total: list.length }); }
             }
           };
-          await Promise.all([worker(), worker(), worker(), worker()]);
+          await Promise.all(Array.from({ length: photos ? 4 : 8 }, worker));
           if (archStop) return out({ running: false, error: 'أُوقفت القراءة' });
           out({ running: false, done, total: list.length, recs, opts, images, failed });
         } catch (e) {
@@ -4260,7 +4265,7 @@
           const names = ['Gender', 'IdentificationType', 'بلد الولادة', 'بلد الإصدار', 'لغة', 'فصيلة الدم', 'الديانة', 'الحالة الاجتماعية'];
           if (kind === 'staff') names.push('نوع الوظيفة', 'تحصیل الدراسي', 'الإختصاص');
           else names.push('حالة الاقتصادية');
-          for (const n of names) opts[n] = await optMap(n);
+          await Promise.all(names.map(async n => { opts[n] = await optMap(n); })); // (v8.65) معاً
           const u = imgUrlOf(data);
           out({ data, opts, image: await readImage(u), hasImage: !!u });
         } catch (e) {

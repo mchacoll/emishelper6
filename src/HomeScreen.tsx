@@ -101,35 +101,30 @@ export function HomeScreen(props: {
         <Count n={n(c.staff)} label="موظف" color={colors.green} />
       </View>
 
-      {/* (v8.64) الأدوات مكان «خدمات EMIS» */}
-      <Pressable onPress={() => props.onGo('tools')} style={({ pressed }) => [styles.svc, pressed && { opacity: 0.9 }]}>
-        <View style={styles.svcIc}>
-          <Icon name="toolbox" size={26} color="#fff" />
-        </View>
-        <View style={{ flex: 1 }}>
-          <T bold style={{ color: '#fff', fontSize: 16 }}>
-            الأدوات
-          </T>
-          <T style={{ color: 'rgba(255,255,255,0.85)', fontSize: 12 }} numberOfLines={1}>
-            السجلات والكشوف والإحصاء
-          </T>
-        </View>
-        <Icon name="chevron-left" size={22} color="#fff" />
-      </Pressable>
+      {/* (v8.65) موقع الطلاب و EMIS والأدوات: أيقونات ملونة كبيرة في الأعلى */}
+      <View style={[styles.grid, { marginTop: 16 }]}>
+        <BigTile icon="web" color={colors.pink} title="موقع الطلاب" sub="الاستمارات" onPress={() => props.onGo('site')} />
+        <BigTile icon="bank" color={colors.navy} title="EMIS" sub="النظام الرسمي" onPress={() => props.onGo('emis')} />
+        <BigTile icon="toolbox" color={colors.orange} title="الأدوات" sub="السجلات والكشوف" onPress={() => props.onGo('tools')} />
+      </View>
 
       <T bold style={styles.secT}>
         الإدارة
+      </T>
+      <View style={[styles.grid, { gap: 8 }]}>
+        <Tile small icon="archive-arrow-down" color={colors.orange} soft={colors.orangeSoft} title="الأرشفة" sub="PDF · Word" onPress={() => props.onGo('archive')} />
+        <Tile small icon="calendar-check" color={colors.red} soft={colors.redSoft} title="الغياب" sub="إدخال · إنذارات" onPress={() => props.onGo('attendance')} />
+        <Tile small icon="chart-box" color={colors.purple} soft={colors.purpleSoft} title="الإحصاء" sub="والتغييرات" onPress={() => props.onGo('stats')} />
+        <Tile small icon="card-account-details" color={colors.blue} soft={colors.blueSoft} title="البطاقات" sub="المدرسية" onPress={() => props.onGo('cards')} />
+      </View>
+
+      <T bold style={styles.secT}>
+        الطلاب والكادر
       </T>
       <View style={styles.grid}>
         <Tile icon="school" color={colors.navy} soft={colors.indigoSoft} title="الطلاب" sub={props.grades.length ? `${props.grades.length} صفوف` : 'الصفوف والشعب'} onPress={() => props.onGo('students')} />
         <Tile icon="account-tie" color={colors.gold} soft={colors.goldSoft} title="المعلمون" sub={c.teachers != null ? `${c.teachers} معلماً` : 'الكادر التدريسي'} onPress={() => props.onGo('teachers')} />
         <Tile icon="badge-account-horizontal" color={colors.green} soft={colors.greenSoft} title="الموظفون" sub={c.staff != null ? `${c.staff} موظفاً` : 'الإداريون'} onPress={() => props.onGo('staff')} />
-        <Tile icon="archive-arrow-down" color={colors.orange} soft={colors.orangeSoft} title="الأرشفة" sub="PDF · Word" onPress={() => props.onGo('archive')} />
-        <Tile icon="bank" color={colors.navy} soft={colors.indigoSoft} title="EMIS" sub="النظام الرسمي" onPress={() => props.onGo('emis')} />
-        <Tile icon="web" color={colors.pink} soft={colors.pinkSoft} title="موقع الاستمارات" sub="الطلاب" onPress={() => props.onGo('site')} />
-        <Tile icon="calendar-check" color={colors.red} soft={colors.redSoft} title="الغياب" sub="إدخال · إنذارات" onPress={() => props.onGo('attendance')} />
-        <Tile icon="chart-box" color={colors.purple} soft={colors.purpleSoft} title="الإحصاء" sub="والتغييرات" onPress={() => props.onGo('stats')} />
-        <Tile icon="card-account-details" color={colors.blue} soft={colors.blueSoft} title="البطاقات" sub="المدرسية" onPress={() => props.onGo('cards')} />
       </View>
 
       {props.grades.length ? (
@@ -169,16 +164,37 @@ function Count(props: { n: string; label: string; color: string }) {
   );
 }
 
-function Tile(props: { icon: IconName; color: string; soft: string; title: string; sub: string; onPress: () => void }) {
+function Tile(props: { icon: IconName; color: string; soft: string; title: string; sub?: string; small?: boolean; onPress: () => void }) {
+  const sm = props.small;
   return (
-    <Pressable onPress={props.onPress} style={({ pressed }) => [styles.tile, pressed && { transform: [{ scale: 0.97 }] }]}>
-      <View style={[styles.sq, { backgroundColor: props.soft }]}>
-        <Icon name={props.icon} size={26} color={props.color} />
+    <Pressable onPress={props.onPress} style={({ pressed }) => [styles.tile, sm && styles.tileSm, pressed && { transform: [{ scale: 0.97 }] }]}>
+      <View style={[styles.sq, sm && styles.sqSm, { backgroundColor: props.soft }]}>
+        <Icon name={props.icon} size={sm ? 22 : 26} color={props.color} />
       </View>
-      <T bold style={{ fontSize: 13.5, color: colors.text }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+      <T bold style={{ fontSize: sm ? 12.5 : 13.5, color: colors.text }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
         {props.title}
       </T>
-      <T style={{ fontSize: 10.5, color: colors.muted }} numberOfLines={1}>
+      {!sm && props.sub ? (
+        <T style={{ fontSize: 10.5, color: colors.muted }} numberOfLines={1}>
+          {props.sub}
+        </T>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/** (v8.65) أيقونة ملونة من الخارج، وأيقونة بلونها داخل مربع أبيض */
+function BigTile(props: { icon: IconName; color: string; title: string; sub: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={props.onPress} style={({ pressed }) => [styles.big, { backgroundColor: props.color, shadowColor: props.color }, pressed && { transform: [{ scale: 0.97 }] }]}>
+      <View style={styles.bigBlob} />
+      <View style={styles.bigIc}>
+        <Icon name={props.icon} size={27} color={props.color} />
+      </View>
+      <T bold style={{ fontSize: 13.5, color: '#fff' }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+        {props.title}
+      </T>
+      <T style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.85)' }} numberOfLines={1}>
         {props.sub}
       </T>
     </Pressable>
@@ -204,6 +220,11 @@ const styles = themed(() =>
     sep: { width: 1, backgroundColor: colors.border },
     secT: { fontSize: 15, color: colors.text, marginHorizontal: 18, marginTop: 18, marginBottom: 10 },
     grid: { flexDirection: ROW, flexWrap: 'wrap', gap: 10, paddingHorizontal: 16 },
+    tileSm: { width: '22%', paddingTop: 12, paddingBottom: 10, borderRadius: 18 },
+    sqSm: { width: 42, height: 42, borderRadius: 14 },
+    big: { width: '30%', flexGrow: 1, alignItems: 'center', borderRadius: 22, paddingTop: 14, paddingBottom: 12, paddingHorizontal: 4, overflow: 'hidden', shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 5 }, elevation: 5 },
+    bigBlob: { position: 'absolute', width: 90, height: 90, borderRadius: 45, backgroundColor: 'rgba(255,255,255,0.13)', left: -30, top: -30 },
+    bigIc: { width: 50, height: 50, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
     tile: { width: '30%', flexGrow: 1, alignItems: 'center', backgroundColor: colors.card, borderRadius: 20, paddingTop: 14, paddingBottom: 12, paddingHorizontal: 4, shadowColor: '#1E1B3A', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
     sq: { width: 52, height: 52, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginBottom: 9 },
     list: { marginHorizontal: 16, marginTop: 12, backgroundColor: colors.card, borderRadius: 20, shadowColor: '#1E1B3A', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 2 },

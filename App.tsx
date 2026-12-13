@@ -66,6 +66,9 @@ const APP_VERSION = installedVersion() || '8.6.0';
 // تخزين التطبيق
 const K_SETTINGS = 'app_settings_v1';
 const K_STORE = 'gm_store_v1';
+/* (v8.65) نتائج EMIS التي يستلمها التطبيق مرة واحدة (سجلات كاملة، صور، قوائم): لا تُحفظ في مخزن السكربت
+   — كان حفظها يكتب ميغابايتات في الهاتف مع كل رسالة ويُحمَّل في الصفحتين عند الفتح فيُبطئ المزامنة والحفظ */
+const APP_RESULT = new Set(['emis_save_v1', 'emis_arch_v1', 'emis_syncrec_v1', 'emis_menu_v1', 'emis_att_v1', 'emis_one_v1', 'emis_staff_v1', 'emis_rec_v1', 'emis_cache_v1', 'emis_roster_v1', 'emis_stats_v1', 'emis_move_v1', 'emis_place_v1', 'emis_fix_v1', 'emis_existing_v1', 'emis_audit_v1', 'emis_site_students_v1', 'emis_site_places_v1', 'emis_compare_v1', 'emis_markmany_v1']);
 const K_DONE_APP = 'app_done_keys_v1'; // الطلاب الذين سُجّلوا في EMIS (للتنبيه من التكرار)
 const K_EXCEL_APP = 'app_excel_v1';
 const K_OPS_APP = 'app_ops_v1'; // سجل العمليات
@@ -322,7 +325,14 @@ function Main() {
         }
         setSettings(loaded);
         if (!loaded.onboarded) setShowGuide(true);
-        if (st) store.current = JSON.parse(st) || {};
+        if (st) {
+          store.current = JSON.parse(st) || {};
+          const big = Object.keys(store.current).filter(k => APP_RESULT.has(k));
+          if (big.length) {
+            big.forEach(k => delete store.current[k]);
+            AsyncStorage.setItem(K_STORE, JSON.stringify(store.current)).catch(() => {});
+          }
+        }
         if (dk) doneKeys.current = new Set(JSON.parse(dk) || []);
         if (xr) {
           const xd = JSON.parse(xr);
@@ -854,8 +864,10 @@ function Main() {
         }
         case 'set': {
           const v = m.v;
-          store.current[m.k] = v;
-          persistStore();
+          if (!APP_RESULT.has(m.k)) {
+            store.current[m.k] = v;
+            persistStore();
+          }
           const str = typeof v === 'string' && v ? v : '';
           if (pane === 'site') {
             // طلب زر «إرسال إلى EMIS»: يتولاه التطبيق فقط (لا يُمرَّر لـ EMIS حتى لا يُسجَّل مرتين)
@@ -2746,7 +2758,7 @@ function Main() {
         {/* (v8.64) حُذف التبديل بين الشاشتين: عنوان الصفحة فقط، والتنقل من الرئيسية */}
         <View style={{ flex: 1 }}>
           <T bold style={{ color: '#fff', fontSize: 15.5 }} numberOfLines={1}>
-            {emisTitle && active === 'emis' ? emisTitle : active === 'site' ? 'موقع الاستمارات' : 'EMIS'}
+            {emisTitle && active === 'emis' ? emisTitle : active === 'site' ? 'موقع الطلاب' : 'EMIS'}
           </T>
           {active === 'emis' ? (
             <View style={{ flexDirection: ROW, alignItems: 'center', gap: 5 }}>

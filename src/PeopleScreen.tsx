@@ -1,7 +1,7 @@
 /* (v8.60) إدارة الطلاب والمعلمين والموظفين من EMIS بالتصميم «ب».
    الملف صفحة واحدة بأقسام استمارة EMIS، والتعديل في نفس الصفحة: كتابة وحذف واختيار من قوائم EMIS،
    وزر «حفظ» يحفظ في EMIS مباشرة (شخص واحد في كل مرة) */
-import { type MutableRefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -333,7 +333,11 @@ function Profile(props: {
   const errOf = (fs: FieldSpec) => (changed.has(editPath(o.data, fs)) ? checkValue(fs, rawValue(o.data, fs, edits)) : '');
   const hasErr = all.some(fs => fs.ed !== 'ro' && errOf(fs));
   const count = changes.length + (img ? 1 : 0);
-  const setVal = (fs: FieldSpec, v: string) => setEdits(e => ({ ...e, [editPath(o.data, fs)]: v }));
+  // (v8.65) دوال ثابتة حتى لا يُعاد رسم كل الحقول مع كل حرف أو تمرير
+  const dataRef = useRef(o.data);
+  dataRef.current = o.data;
+  const onTextFs = useCallback((fs: FieldSpec, v: string) => setEdits(e => ({ ...e, [editPath(dataRef.current, fs)]: v })), []);
+  const onPickFs = useCallback((fs: FieldSpec) => setPick(fs), []);
   const shownImage = img || o.image;
   const cancel = () => {
     setEdits({});
@@ -444,9 +448,9 @@ function Profile(props: {
                       raw={rawValue(o.data, fs, edits)}
                       changed={changed.has(editPath(o.data, fs))}
                       error={errOf(fs)}
-                      options={fieldOptions(o.data, fs, opts, edits)}
-                      onPick={() => setPick(fs)}
-                      onText={v => setVal(fs, v)}
+                      optN={fieldOptions(o.data, fs, opts, edits)?.length ?? null}
+                      onPick={onPickFs}
+                      onText={onTextFs}
                     />
                   ))}
                 </View>
@@ -496,7 +500,7 @@ function Profile(props: {
   );
 }
 
-function FieldRow(props: {
+const FieldRow = memo(function FieldRow(props: {
   fs: FieldSpec;
   first: boolean;
   editing: boolean;
@@ -504,12 +508,12 @@ function FieldRow(props: {
   raw: string;
   changed: boolean;
   error: string;
-  options: [string, string][] | null;
-  onPick: () => void;
-  onText: (v: string) => void;
+  optN: number | null; // عدد خيارات القائمة (null = حقل كتابة)
+  onPick: (fs: FieldSpec) => void;
+  onText: (fs: FieldSpec, v: string) => void;
 }) {
   const { fs } = props;
-  const ro = fs.ed === 'ro' || (fs.ed === 'classification' && !props.options?.length);
+  const ro = fs.ed === 'ro' || (fs.ed === 'classification' && !props.optN);
   const ed = props.editing && !ro;
   const border = props.error ? colors.red : props.changed ? colors.gold : 'transparent';
   let body;
@@ -519,9 +523,9 @@ function FieldRow(props: {
         {props.text || '—'}
       </T>
     );
-  } else if (props.options) {
+  } else if (props.optN != null) {
     body = (
-      <Pressable onPress={props.onPick} style={[styles.box, { borderColor: border }, props.changed && { backgroundColor: colors.card }]}>
+      <Pressable onPress={() => props.onPick(fs)} style={[styles.box, { borderColor: border }, props.changed && { backgroundColor: colors.card }]}>
         <T bold style={{ flex: 1, fontSize: 15, color: props.text ? colors.text : colors.muted, textAlign: TEXT_START }} numberOfLines={1}>
           {props.text || 'اختر…'}
         </T>
@@ -534,7 +538,7 @@ function FieldRow(props: {
       <View style={[styles.box, { borderColor: border }, props.changed && { backgroundColor: colors.card }]}>
         <TextInput
           value={props.raw}
-          onChangeText={props.onText}
+          onChangeText={v => props.onText(fs, v)}
           keyboardType={kb}
           maxLength={fs.ed === 'phone' ? 11 : undefined}
           placeholder={fs.ed === 'date' ? '2014-06-01' : fs.ed === 'year' ? '2010' : fs.ed === 'phone' ? '07xxxxxxxxx' : ''}
@@ -542,7 +546,7 @@ function FieldRow(props: {
           style={styles.input2}
         />
         {props.raw ? (
-          <Pressable onPress={() => props.onText('')} hitSlop={10} accessibilityLabel="حذف">
+          <Pressable onPress={() => props.onText(fs, '')} hitSlop={10} accessibilityLabel="حذف">
             <Icon name="close-circle" size={20} color={colors.muted} />
           </Pressable>
         ) : null}
@@ -559,7 +563,7 @@ function FieldRow(props: {
       {props.error ? <T style={{ fontSize: 11.5, color: colors.red, marginTop: 4 }}>{props.error}</T> : null}
     </View>
   );
-}
+});
 
 function OptionSheet(props: { fs: FieldSpec | null; options: [string, string][]; value: string; onClose: () => void; onPick: (v: string) => void }) {
   const [q, setQ] = useState('');
