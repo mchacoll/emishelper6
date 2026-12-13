@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -12,6 +11,7 @@ import { ActivityIndicator, Alert, AppState, BackHandler, Pressable, Share, Styl
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { installGlobalHandler, SafeBoundary } from './src/SafeBoundary';
 import { AppLock } from './src/AppLock';
+import AsyncStorage, { open as vaultOpen, seal as vaultSeal, warmVault } from './src/vault';
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 
 import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/AuditScreen';
@@ -115,6 +115,18 @@ const toast = (t: string) => {
 const fullName = (d: StudentData) => [d.name, d.father, d.grandfather, d.greatGrandfather].filter(Boolean).join(' ');
 
 installGlobalHandler();
+warmVault();
+// (v8.73) حذف ملفات الكشوف والاستمارات المؤقتة (التي شوركت سابقاً) عند تشغيل التطبيق
+(async () => {
+  try {
+    const dir = FileSystem.cacheDirectory || '';
+    if (!dir) return;
+    for (const f of await FileSystem.readDirectoryAsync(dir))
+      if (/\.(docx|pdf|xlsx|json)$/i.test(f)) await FileSystem.deleteAsync(dir + f, { idempotent: true });
+  } catch {
+    /* ignore */
+  }
+})();
 export default function App() {
   return (
     <SafeAreaProvider>
@@ -172,12 +184,22 @@ function Main() {
   const emisCache = useRef<{ t: number; students: Record<number, unknown>; staff: Record<number, unknown>; optsStudents: Opts; optsStaff: Opts }>({ t: 0, students: {}, staff: {}, optsStudents: {}, optsStaff: {} });
   const CACHE_FILE = (FileSystem.documentDirectory || '') + 'emis_full_v1.json';
   const saveEmisCache = () => {
-    FileSystem.writeAsStringAsync(CACHE_FILE, JSON.stringify(emisCache.current)).catch(() => {});
+    // (v8.73) الملف مشفّر
+    vaultSeal(JSON.stringify(emisCache.current))
+      .then(t => FileSystem.writeAsStringAsync(CACHE_FILE, t))
+      .catch(() => {});
   };
   useEffect(() => {
+    let wasPlain = false;
     FileSystem.readAsStringAsync(CACHE_FILE)
+      .then(raw => {
+        wasPlain = !raw.startsWith('enc1:');
+        return vaultOpen(raw);
+      })
       .then(t => {
+        if (!t) return;
         const d = JSON.parse(t);
+        if (wasPlain) setTimeout(saveEmisCache, 3000); // تشفير الملف القديم
         if (d && typeof d === 'object') emisCache.current = { ...emisCache.current, ...d };
       })
       .catch(() => {});
