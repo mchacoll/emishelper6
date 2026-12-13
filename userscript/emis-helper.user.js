@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.67.0
+// @version      8.68.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -76,6 +76,16 @@
   const ownText = e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ');
   const gmGet = (k, d) => { try { return GM_getValue(k, d); } catch { return d; } };
   const gmSet = (k, v) => { try { GM_setValue(k, v); } catch { /* ignore */ } };
+  /* (v8.68) رقم المدرسة: من الصفحة المفتوحة في EMIS، وإلا آخر مدرسة فُتحت (يُحفظ في صفحة EMIS نفسها).
+     فتعمل المزامنة والإضافة والغياب في الخلفية بدون فتح صفحة المدرسة */
+  const schoolMatch = () => {
+    const m = location.pathname.match(/schools\/(\d+)/);
+    if (m) { try { localStorage.setItem('emis_last_school', m[1]); } catch { /* ignore */ } return m; }
+    let id = '';
+    try { id = localStorage.getItem('emis_last_school') || ''; } catch { /* ignore */ }
+    return /^\d+$/.test(id) ? ['schools/' + id, id] : null;
+  };
+  setInterval(() => { if (/schools\/\d+/.test(location.pathname)) schoolMatch(); }, 4000);
   const PE = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
   const isMatcher = c => c && typeof c === 'object' && typeof c.test === 'function';
 
@@ -3398,7 +3408,7 @@
           }
           throw new Error(last || 'network');
         };
-        const sm = location.pathname.match(/schools\/(\d+)/) || location.pathname.match(/entities\/(\d+)/);
+        const sm = schoolMatch() || location.pathname.match(/entities\/(\d+)/);
         const keys = new Set(), ids = new Set(), names = new Set();
         let rows = 0, total = 0;
         // (v8.0.1) كل طلاب المدرسة بطلب واحد (3000 في الصفحة) كما في التطبيق الأول
@@ -3440,7 +3450,7 @@
       window.__emisAuditStop = false;
       const out = o => gmSet(K_AUDIT, JSON.stringify({ source: 'emis', ...o, t: Date.now() }));
       try {
-        const sm = location.pathname.match(/schools\/(\d+)/);
+        const sm = schoolMatch();
         if (!sm) throw new Error('افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
         out({ running: true, done: 0, total: 0 });
         const list = [];
@@ -3533,7 +3543,7 @@
       window.__emisStatsStop = false;
       const out = o => gmSet('emis_stats_v1', JSON.stringify({ source: 'emis', ...o, t: Date.now() }));
       try {
-        const sm = location.pathname.match(/schools\/(\d+)/);
+        const sm = schoolMatch();
         if (!sm) throw new Error('افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
         out({ running: true, done: 0, total: 0 });
         const list = [];
@@ -3579,7 +3589,7 @@
     async function emisMoveApi(n, grade, section, dry) {
       const res = o => gmSet('emis_move_v1', JSON.stringify({ source: 'emis', dry: !!dry, ...o, t: Date.now() }));
       try {
-        const sm = location.pathname.match(/schools\/(\d+)/);
+        const sm = schoolMatch();
         if (!sm) throw new Error('افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
         const schoolId = +sm[1];
         const L = v => norm(clean(String(v ?? ''))).replace(/[^\u0621-\u064A\u0671-\u06D5]/g, '');
@@ -3660,7 +3670,7 @@
       window.__emisPlaceStop = false;
       const out = o => gmSet(K_PLACE, JSON.stringify({ phase: 'scan', ...o, t: Date.now() }));
       try {
-        const sm = location.pathname.match(/schools\/(\d+)/);
+        const sm = schoolMatch();
         if (!sm) throw new Error('افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
         const L = v => norm(clean(String(v ?? ''))).replace(/[^\u0621-\u064A\u0671-\u06D5]/g, '');
         out({ running: true, done: 0, total: 0 });
@@ -3770,7 +3780,7 @@
     const recMem = () => (window.__emisRecMem = window.__emisRecMem || new Map());
     async function rosterApi(key, quick) {
       key = key || 'emis_roster_v1';
-      const sm0 = location.pathname.match(/schools\/(\d+)/);
+      const sm0 = schoolMatch();
       if (rosterBusy) { gmSet(key, JSON.stringify({ busy: true, t: Date.now() })); return; }
       if (!sm0 && key === 'emis_cache_v1') { gmSet(key, JSON.stringify({ noPage: true, t: Date.now() })); return; }
       rosterBusy = true;
@@ -3864,14 +3874,14 @@
     window.__emisCache = () => { rosterApi('emis_cache_v1'); return true; };
     window.__emisCacheQuick = () => { rosterApi('emis_cache_v1', true); return true; };
     // (v8.34) أي مدرسة مفتوحة الآن في EMIS (0 = ليست صفحة «إدارة الطلاب» لمدرسة)
-    window.__emisWhere = () => { const m = location.pathname.match(/schools\/(\d+)/); gmSet('emis_where_v1', JSON.stringify({ schoolId: m ? +m[1] : 0, t: Date.now() })); return true; };
+    window.__emisWhere = () => { const m = emisToken() ? schoolMatch() : null; gmSet('emis_where_v1', JSON.stringify({ schoolId: m ? +m[1] : 0, t: Date.now() })); return true; };
 
     /* (v8.56) الموظفون وملفات الطلاب (عرض فقط): القراءة من EMIS والنتيجة تبقى في الهاتف */
     window.__emisStaffList = () => {
       (async () => {
         const out = o => gmSet('emis_staff_v1', JSON.stringify({ ...o, t: Date.now() }));
         try {
-          const m = location.pathname.match(/schools\/(\d+)/);
+          const m = schoolMatch();
           if (!m) throw new Error('افتح المدرسة في EMIS أولاً');
           out({ running: true });
           const rows = [];
@@ -4118,7 +4128,7 @@
         const out = o => gmSet('emis_add_v1', JSON.stringify({ kind, ...o, t: Date.now() }));
         try {
           const staff = kind === 'staff';
-          const sm = location.pathname.match(/schools\/(\d+)/);
+          const sm = schoolMatch();
           if (!sm) throw new Error('افتح المدرسة في EMIS أولاً');
           const sid = +sm[1];
           const r = JSON.parse(JSON.stringify(rec || {}));
@@ -4267,7 +4277,7 @@
         try { (gp.$pinia && gp.$pinia._s || new Map()).forEach(st => { if (!user && st && st.user && Array.isArray(st.user.roles)) user = st.user; }); } catch { /* ignore */ }
         const roles = (user && user.roles) || [];
         if (!user) return out({ error: 'سجّل الدخول في EMIS أولاً' }), true;
-        const m = location.pathname.match(/schools\/(\d+)/);
+        const m = schoolMatch();
         let schoolId = m ? m[1] : '';
         if (!schoolId) { try { const e = (user.entities || [])[0]; if (e && (e.schoolId || e.id)) schoolId = String(e.schoolId || e.id); } catch { /* ignore */ } }
         const all = router.getRoutes();
@@ -4324,7 +4334,7 @@
     /* (v8.63) الغياب اليومي للطلاب — نفس طلبات صفحة «إدخال غيابات يومية» في EMIS:
        GET /DailyAbsence/GetDailyAbsences ثم POST /DailyAbsence/AddDailyAbsences (شعبة واحدة في كل حفظ) */
     const qs = o => Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
-    const attSchool = () => { const m = location.pathname.match(/schools\/(\d+)/); return m ? m[1] : ''; };
+    const attSchool = () => { const m = schoolMatch(); return m ? m[1] : ''; };
     let attYear = null;
     const attYearId = async () => {
       if (attYear == null) { try { const y = unwrap(await emisApi('/selectoption/getActiveAcademicYear')); const a = Array.isArray(y) ? y : []; attYear = a.length ? Number(oVal(a[0])) || 0 : 0; } catch { attYear = 0; } }
@@ -4404,7 +4414,7 @@
           try { opts._place = await placeList(); } catch { /* ignore */ }
           if (!id) {
             let place = null;
-            const sm = location.pathname.match(/schools\/(\d+)/);
+            const sm = schoolMatch();
             if (sm) { try { place = await schoolPlaceId(+sm[1], kind === 'staff'); } catch { /* ignore */ } }
             return out({ opts, place });
           }
@@ -4642,7 +4652,7 @@
     }
     async function registerApi(d, log, dry) {
       const fail = why => { log('✖ ' + why); return { ok: 0, saved: false, miss: [why], api: true }; };
-      const sm = location.pathname.match(/schools\/(\d+)/);
+      const sm = schoolMatch();
       if (!sm) return fail('افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
       const schoolId = +sm[1];
       const S = v => clean(String(v ?? ''));
@@ -4805,7 +4815,7 @@
       opt = opt || {};
       const fail = why => { log('✖ ' + why); return { ok: 0, saved: false, upd: true, miss: [why] }; };
       const skip = why => { log('ℹ️ ' + why); return { ok: 0, saved: false, upd: true, skip: true, why, miss: [] }; };
-      const sm = location.pathname.match(/schools\/(\d+)/);
+      const sm = schoolMatch();
       if (!sm) return fail('افتح «إدارة الطلاب» للمدرسة في EMIS أولاً');
       const L = v => norm(clean(String(v ?? ''))).replace(/[^ء-يٱ-ە]/g, '');
       const forms = [d, od].filter(x => x && L(x.name) && L(x.father) && L(x.grandfather) && L(x.greatGrandfather));

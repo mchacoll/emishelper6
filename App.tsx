@@ -155,6 +155,8 @@ function Main() {
   // (v8.58) الرئيسية، وإدارة الموظفين/الطلاب صفحات داخل التطبيق أيضاً
   const [showHome, setShowHome] = useState(true);
   const [homeCounts, setHomeCounts] = useState<HomeCounts>({});
+  const homeCountsRef = useRef<HomeCounts>({});
+  homeCountsRef.current = homeCounts;
   // (v8.60) مزامنة الطلاب والموظفين من EMIS من الصفحة الرئيسية
   const [sync, setSyncState] = useState<SyncState>({ running: false, steps: [] });
   const syncRef = useRef(sync);
@@ -233,6 +235,8 @@ function Main() {
   const toolsBack = useRef<(() => boolean) | null>(null);
   const [recOn, setRecOn] = useState(false); // (v8.55) «سحب حقول EMIS» يعمل الآن
   const [emisOk, setEmisOk] = useState(false); // (v8.51) هل EMIS مفتوح على «إدارة الطلاب» لمدرسة
+  const emisOkRef = useRef(false);
+  emisOkRef.current = emisOk;
   const [barLog, setBarLog] = useState<Record<Pane, string>>({ site: '', emis: '' });
   const [script, setScript] = useState<{ source: string; version: string } | null>(null);
   const [update, setUpdate] = useState<Manifest | null>(null);
@@ -1471,6 +1475,28 @@ function Main() {
     if (attRef.current.stages.length) loadToday(true);
     else attLoadClasses();
   };
+  /* (v8.68) مزامنة تلقائية مخفية: عند فتح التطبيق، وعند الرجوع إليه بعد 15 دقيقة أو أكثر من آخر مزامنة.
+     EMIS يعمل في الخلفية بآخر مدرسة فُتحت — لا حاجة لفتح EMIS أو المدرسة */
+  const autoSyncAt = useRef(0);
+  const autoSync = () => {
+    if (!emisOkRef.current || syncRef.current.running) return;
+    const last = Math.max(homeCountsRef.current.syncedAt || 0, autoSyncAt.current);
+    if (Date.now() - last < 15 * 60000) return;
+    autoSyncAt.current = Date.now();
+    syncAll();
+  };
+  const autoSyncRef = useRef(autoSync);
+  autoSyncRef.current = autoSync;
+  useEffect(() => {
+    if (emisOk) setTimeout(() => autoSyncRef.current(), 2500);
+  }, [emisOk]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', st => {
+      if (st === 'active') setTimeout(() => (emisOkRef.current ? autoSyncRef.current() : whereThen(() => {})), 1500);
+    });
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const syncAll = () => {
     if (syncRef.current.running) return;
     setSync(() => ({ running: true, steps: SYNC_STEPS.map(x => ({ ...x, st: 'wait' as SyncStep })) }));
