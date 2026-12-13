@@ -188,7 +188,7 @@ function Main() {
   const syncRef = useRef(sync);
   const setSync = (f: (s: SyncState) => SyncState) => setSyncState(s => (syncRef.current = f(s)));
   // (v8.61) ما تسحبه المزامنة الشاملة: ملفات الطلاب والموظفين الكاملة وقوائم EMIS — ملف داخل التطبيق فقط (لا يُرسل لأي مكان)
-  const emisCache = useRef<{ t: number; students: Record<number, unknown>; staff: Record<number, unknown>; staffSig?: Record<number, string>; optsStudents: Opts; optsStaff: Opts }>({ t: 0, students: {}, staff: {}, optsStudents: {}, optsStaff: {} });
+  const emisCache = useRef<{ t: number; school?: number; students: Record<number, unknown>; staff: Record<number, unknown>; staffSig?: Record<number, string>; optsStudents: Opts; optsStaff: Opts }>({ t: 0, students: {}, staff: {}, optsStudents: {}, optsStaff: {} });
   // (v8.74) حفظ مؤجّل لملف بيانات EMIS (بعد تعديل أو قائمة موظفين خارج المزامنة)
   const emisCacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveEmisCacheSoon = () => {
@@ -223,7 +223,15 @@ function Main() {
           if (!t) return;
           const d = JSON.parse(t);
           if (wasPlain) setTimeout(saveEmisCache, 3000); // تشفير الملف القديم
-          if (d && typeof d === 'object') emisCache.current = { ...emisCache.current, ...d };
+          if (d && typeof d === 'object') {
+            // (v8.83) لو اكتُشفت المدرسة المفتوحة قبل تحميل الملف وكان الملف لمدرسة أخرى،
+            // لا نُحمّل كادرها/طلابها (نكتفي بقوائم الخيارات المشتركة) حتى لا يختلط الإحصاء
+            const cur = emisCache.current;
+            const canLoad = !cur.school || (!!d.school && cur.school === d.school);
+            emisCache.current = canLoad
+              ? { ...cur, ...d }
+              : { ...cur, optsStudents: { ...(d.optsStudents || {}), ...cur.optsStudents }, optsStaff: { ...(d.optsStaff || {}), ...cur.optsStaff } };
+          }
         })
         .catch(() => {}),
     );
@@ -1175,6 +1183,25 @@ function Main() {
   const onWhere = (id: number) => {
     if (whereTimer.current) clearTimeout(whereTimer.current);
     if (id >= 0) setEmisOk(id > 0);
+    // (v8.83) تغيّرت المدرسة المفتوحة في EMIS: امسح كادر وطلاب المدرسة السابقة من الذاكرة
+    // حتى لا تختلط في الإحصاء والكشوف والتغييرات (كانت أرقام معلمي مدرسة أخرى تظهر بلا أسماء)
+    if (id > 0) {
+      const c = emisCache.current;
+      if (c.school !== id) {
+        c.school = id;
+        c.students = {};
+        c.staff = {};
+        c.staffSig = {};
+        staffNames.current = {};
+        const cs = cacheStore.current[String(id)];
+        setRoster(r => ({ ...r, rows: cs?.rows || [], cachedAt: cs?.t, school: cs?.school || r.school }));
+        saveHome({ students: undefined, teachers: undefined, staff: undefined, syncedAt: undefined });
+        setDiff(null);
+        AsyncStorage.removeItem(K_SNAP).catch(() => {});
+        AsyncStorage.removeItem(K_DIFF).catch(() => {});
+        saveEmisCacheSoon();
+      }
+    }
     const ws = whereWaiters.current;
     whereWaiters.current = [];
     ws.forEach(cb => cb(id));
@@ -2766,7 +2793,9 @@ function Main() {
       ['الإداريون والموظفون', [0, 0]],
     ];
     staff.forEach(([id, r]) => {
-      const nm = staffNames.current[id] || tStr(r.fullName) || `#${id}`;
+      // (v8.83) الاسم من القائمة، وإلا من حقول السجل نفسه (name + الأب…)، وإلا الرقم
+      const recName = [r.name, r.fatherName, r.grandFatherName, r.fathersGrandFatherName].map(tStr).filter(Boolean).join(' ');
+      const nm = staffNames.current[id] || recName || tStr(r.fullName) || `#${id}`;
       const t = isT(r);
       const e = tStr(r.educationLevel) || 'غير محدد';
       const v = edu.get(e) || [0, 0];
