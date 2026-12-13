@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.74.0
+// @version      8.75.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -4213,8 +4213,8 @@
               motherTongue: T(r.motherTongue) || arabic, maritalStatus: '', bloodGroup: T(r.bloodGroup), religion: T(r.religion),
               homePhoneNumber: T(r.homePhoneNumber) || T(a.mobilePhoneNumber), notes: '', censusNumber: T(r.censusNumber), isDisabled: false,
               identification: {
-                idNumber, issuingCountry: T(idt.issuingCountry) || iraq, idType: idt.idType !== '' && idt.idType != null ? Number(idt.idType) : 12, nameOfDocument: '',
-                recordNumber: T(idt.recordNumber), pageNumber: T(idt.pageNumber), issuer: '', issuingDate: null,
+                idNumber, issuingCountry: T(idt.issuingCountry) || iraq, idType: idt.idType !== '' && idt.idType != null ? Number(idt.idType) : 12, nameOfDocument: T(idt.nameOfDocument),
+                recordNumber: T(idt.recordNumber), pageNumber: T(idt.pageNumber), issuer: T(idt.issuer), issuingDate: dOnly(idt.issuingDate),
               },
               fatherIdentification: null, specialNeeds: null,
               studyLanguage: T(r.studyLanguage) || DEFAULTS.studyLanguage, economicLevel: T(r.economicLevel),

@@ -5,7 +5,7 @@ import { memo, type MutableRefObject, useCallback, useEffect, useMemo, useRef, u
 import { ActivityIndicator, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { checkValue, editPath, fieldOptions, fieldText, rawValue, sectionsFor, type FieldSpec, type Opts } from './emisFields';
+import { checkValue, editPath, fieldOptions, fieldText, rawValue, sectionsFor, type FieldSpec, type Opts, ID_REQUIRED, ID_SUB_PATHS, ID_TYPE_PATH, idTypeOf } from './emisFields';
 import { colors, ROW, TEXT_START, themed } from './theme';
 import { Icon, T } from './ui';
 
@@ -339,6 +339,26 @@ function Profile(props: {
   }, [o.savedAt]);
 
   const all = sections.flatMap(x => x.fields);
+  /* (v8.75) حقول الهوية حسب نوعها (كما في EMIS)، والإضافة تعرض المطلوب فقط حتى يُطلب الباقي */
+  const [showAll, setShowAll] = useState(false);
+  const idFs = all.find(fs => fs.get[0] === ID_TYPE_PATH);
+  const idt = idFs && o.data ? idTypeOf(rawValue(o.data, idFs, edits)) : 0;
+  const idReq = ID_REQUIRED[idt] || [];
+  const shown = useMemo(() => {
+    const vis = (fs: FieldSpec) => {
+      const p = fs.get[0];
+      if (fs.idTypes && idt && !fs.idTypes.includes(idt)) return false;
+      if (!isNew || showAll) return true;
+      return p === '_room' || p === ID_TYPE_PATH || NEW_REQUIRED.has(p) || !!fs.important || idReq.includes(p);
+    };
+    const lab = (fs: FieldSpec) => (fs.labels && fs.labels[idt] ? { ...fs, label: fs.labels[idt] } : fs);
+    return sections
+      .map((x, i) => ({ ...x, short: short[i], fields: x.fields.filter(vis).map(lab) }))
+      .filter(x => x.fields.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sections, idt, isNew, showAll]);
+  const hidden = isNew && !showAll ? all.filter(fs => fs.ed !== 'ro' && !shown.some(x => x.fields.some(f => f.get[0] === fs.get[0]))).length : 0;
+  const shownAll = shown.flatMap(x => x.fields);
   const changes: SaveChange[] = o.data
     ? all
         .filter(fs => fs.ed !== 'ro')
@@ -352,9 +372,15 @@ function Profile(props: {
         .filter((x): x is SaveChange => !!x)
     : [];
   const changed = new Set(changes.map(c => c.path));
-  const errOf = (fs: FieldSpec) =>
-    changed.has(editPath(o.data, fs)) ? checkValue(fs, rawValue(o.data, fs, edits)) : isNew && NEW_REQUIRED.has(fs.get[0]) && !rawValue(o.data, fs, edits).trim() ? 'مطلوب' : '';
-  const hasErr = all.some(fs => fs.ed !== 'ro' && errOf(fs));
+  const idChanged = isNew || changed.has(ID_TYPE_PATH);
+  const errOf = (fs: FieldSpec) => {
+    const p = fs.get[0];
+    const v = rawValue(o.data, fs, edits).trim();
+    if (idChanged && idReq.includes(p) && !v) return 'مطلوب';
+    if (p === 'identification.idNumber' && idt === 12 && v && (idChanged || changed.has(p)) && !/^\d{12}$/.test(v)) return 'رقم البطاقة الموحدة 12 رقماً';
+    return changed.has(editPath(o.data, fs)) ? checkValue(fs, v) : isNew && NEW_REQUIRED.has(p) && !v ? 'مطلوب' : '';
+  };
+  const hasErr = shownAll.some(fs => fs.ed !== 'ro' && errOf(fs));
   const count = changes.length + (img ? 1 : 0);
   // (v8.65) دوال ثابتة حتى لا يُعاد رسم كل الحقول مع كل حرف أو تمرير
   const dataRef = useRef(o.data);
@@ -377,7 +403,7 @@ function Profile(props: {
   }, []);
   const shownImage = img || o.image;
   order.current = editing
-    ? sections.flatMap(x => x.fields).flatMap(fs => {
+    ? shownAll.flatMap(fs => {
         if (fs.ed === 'ro' || fs.ed === 'bool') return [];
         const n = o.data ? fieldOptions(o.data, fs, opts, edits) : null;
         if (fs.ed === 'classification' && !n?.length) return [];
@@ -457,7 +483,7 @@ function Profile(props: {
             </View>
             <View style={{ backgroundColor: colors.bg }}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingHorizontal: 16, paddingBottom: 10, flexDirection: ROW }}>
-                {sections.map((x, i) => (
+                {shown.map((x, i) => (
                   <Pressable
                     key={x.title}
                     onPress={() => {
@@ -467,7 +493,7 @@ function Profile(props: {
                     style={[styles.pill, sec === i && { backgroundColor: colors.text }]}
                   >
                     <T bold={sec === i} style={{ fontSize: 12.5, color: sec === i ? colors.card : colors.muted }}>
-                      {short[i] || x.title}
+                      {x.short || x.title}
                     </T>
                   </Pressable>
                 ))}
@@ -478,7 +504,7 @@ function Profile(props: {
                 <T style={{ color: colors.red, fontSize: 13 }}>لم يُحفظ في EMIS: {o.saveError}</T>
               </View>
             ) : null}
-            {sections.map((x, si) => (
+            {shown.map((x, si) => (
               <View key={x.title} onLayout={e => (secY.current[si] = e.nativeEvent.layout.y)} style={{ paddingHorizontal: 16, marginBottom: 12 }}>
                 <T bold style={{ fontSize: 13, color: colors.navy, marginBottom: 8, marginHorizontal: 4 }}>
                   {x.title}
@@ -504,6 +530,14 @@ function Profile(props: {
                 </View>
               </View>
             ))}
+            {hidden ? (
+              <Pressable onPress={() => setShowAll(true)} style={({ pressed }) => [styles.moreBtn, pressed && { opacity: 0.8 }]}>
+                <Icon name="chevron-down" size={18} color={colors.navy} />
+                <T bold style={{ color: colors.navy, fontSize: 14 }}>
+                  حقول اختيارية ({hidden}) — اضغط لعرضها
+                </T>
+              </Pressable>
+            ) : null}
           </ScrollView>
           {editing ? (
             <View style={styles.bar}>
@@ -544,9 +578,13 @@ function Profile(props: {
           setPick(null);
           if (!fs) return;
           const p = editPath(o.data, fs);
-          // تغيير نوع التوظيف يفرغ التصنيف (كما في EMIS)
-          setEdits(e => ({ ...e, [p]: v, ...(p === 'employmentType' && v !== rawValue(o.data, fs, e) ? { classification: '' } : {}) }));
-          if (isNew && v) onNext(fs);
+          // تغيير نوع التوظيف يفرغ التصنيف، وتغيير نوع الهوية يفرغ حقولها (كما في EMIS)
+          setEdits(e => {
+            const same = v === rawValue(o.data, fs, e);
+            const clearId = p === ID_TYPE_PATH && !same ? Object.fromEntries(ID_SUB_PATHS.map(q => [q, ''])) : {};
+            return { ...e, [p]: v, ...(p === 'employmentType' && !same ? { classification: '' } : {}), ...clearId };
+          });
+          if (isNew && v) setTimeout(() => onNext(fs), p === ID_TYPE_PATH ? 300 : 0);
         }}
       />
       <DateSheet
@@ -791,7 +829,8 @@ const styles = themed(() =>
   StyleSheet.create({
     top: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12 },
     back: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center', ...shadowS, shadowOpacity: 0.08 },
-    addBtn: { flexDirection: ROW, alignItems: 'center', gap: 4, backgroundColor: colors.navy, borderRadius: 14, paddingHorizontal: 12, height: 40 },
+    moreBtn: { flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 6, marginHorizontal: 16, marginBottom: 16, paddingVertical: 13, borderRadius: 14, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.navy },
+  addBtn: { flexDirection: ROW, alignItems: 'center', gap: 4, backgroundColor: colors.navy, borderRadius: 14, paddingHorizontal: 12, height: 40 },
     syncBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.indigoSoft, alignItems: 'center', justifyContent: 'center' },
     search: { flexDirection: ROW, alignItems: 'center', gap: 8, backgroundColor: colors.card, borderRadius: 16, paddingHorizontal: 14, ...shadowS },
     input: { flex: 1, paddingVertical: 11, fontSize: 14, color: colors.text, textAlign: 'right' },

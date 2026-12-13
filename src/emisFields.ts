@@ -2,7 +2,7 @@
    لكل حقل نوع تعديله كما في EMIS: اختيار من قائمة EMIS، أو كتابة، أو تاريخ… */
 
 export type Edit = 'text' | 'num' | 'phone' | 'date' | 'year' | 'bool' | 'ro' | 'classification' | { list: string } | { opts: string[] };
-export type FieldSpec = { label: string; get: string[]; ed: Edit; important?: boolean };
+export type FieldSpec = { label: string; get: string[]; ed: Edit; important?: boolean; idTypes?: number[]; labels?: Record<number, string> };
 export type Section = { title: string; fields: FieldSpec[] };
 export type Opts = Record<string, [string, string][]>;
 
@@ -16,6 +16,44 @@ export const STATUSES = ['مستمر', 'متقاعد', 'مفصول', 'متوفى
 export const POSITIONS = ['مدير مدرسة', 'معاون', 'معلم', 'مدرس', 'إداري', 'مشرف', 'مرشد', 'معاون مصحح', 'غير ذلك'];
 const CLASS_PERM = ['موظف', 'معلم'];
 const CLASS_CONTRACT = ['موظف بعقد', 'محاضر بعقد'];
+
+/* (v8.75) حقول وثيقة التعريف حسب نوعها — كما في استمارة EMIS نفسها:
+   3 هوية الأحوال المدنية: الرقم + السجل + الصحيفة (+ جهة الإصدار)
+   12 البطاقة الوطنية الموحدة: الرقم (12 رقماً)
+   22 شهادة ولادة: الرقم + تاريخ الإصدار + السجل + الصحيفة
+   16 أخرى: اسم الوثيقة + رقمها */
+export const ID_TYPE_PATH = 'identification.idType';
+export const ID_SUB_PATHS = ['identification.idNumber', 'identification.nameOfDocument', 'identification.recordNumber', 'identification.pageNumber', 'identification.issuer', 'identification.issuingDate'];
+export const ID_REQUIRED: Record<number, string[]> = {
+  3: ['identification.idNumber', 'identification.recordNumber', 'identification.pageNumber'],
+  12: ['identification.idNumber'],
+  22: ['identification.idNumber', 'identification.issuingDate', 'identification.recordNumber', 'identification.pageNumber'],
+  16: ['identification.nameOfDocument', 'identification.idNumber'],
+};
+/** رقم نوع الهوية من القيمة (رقم، أو نص القائمة) — 0 = غير معروف */
+export function idTypeOf(v: string): number {
+  const n = Number(String(v || '').trim());
+  if (n && ID_REQUIRED[n]) return n;
+  const t = String(v || '');
+  if (/ولاد/.test(t)) return 22;
+  if (/موحد/.test(t)) return 12;
+  if (/احوال|أحوال/.test(t)) return 3;
+  if (/اخر|أخر/.test(t)) return 16;
+  return 0;
+}
+const ID_FIELDS: FieldSpec[] = [
+  f('نوع الهوية', ID_TYPE_PATH, { list: 'IdentificationType' }, true),
+  f('بلد الإصدار', 'identification.issuingCountry', { list: 'بلد الإصدار' }),
+  { ...f('اسم الوثيقة', 'identification.nameOfDocument'), idTypes: [16] },
+  {
+    ...f('رقم الهوية', 'identification.idNumber', 'text', true),
+    labels: { 3: 'رقم هوية الأحوال المدنية', 12: 'رقم البطاقة الوطنية الموحدة', 22: 'رقم شهادة الولادة', 16: 'رقم الوثيقة' },
+  },
+  { ...f('تاريخ الإصدار', 'identification.issuingDate', 'date'), idTypes: [22] },
+  { ...f('السجل', 'identification.recordNumber'), idTypes: [3, 22] },
+  { ...f('الصحيفة', 'identification.pageNumber'), idTypes: [3, 22] },
+  { ...f('جهة الإصدار', 'identification.issuer'), idTypes: [3] },
+];
 
 const names: Section = {
   title: 'أولاً: معلومات الاسم والنسب',
@@ -39,11 +77,7 @@ export const STAFF_SECTIONS: Section[] = [
   {
     title: 'ثانياً: وثيقة التعريف والبيانات الشخصية',
     fields: [
-      f('نوع الهوية', 'identification.idType', { list: 'IdentificationType' }, true),
-      f('رقم الموحدة / الجنسية', 'identification.idNumber', 'text', true),
-      f('بلد الإصدار', 'identification.issuingCountry', { list: 'بلد الإصدار' }),
-      f('السجل', 'identification.recordNumber'),
-      f('الصحيفة', 'identification.pageNumber'),
+      ...ID_FIELDS,
       f('الرقم العائلي', 'familyNumber'),
       f('الرقم الوظيفي', 'employeeIdNumber'),
       f('الجنس', 'gender', { list: 'Gender' }, true),
@@ -100,11 +134,7 @@ export const STUDENT_SECTIONS: Section[] = [
   {
     title: 'ثانياً: وثيقة التعريف والبيانات الشخصية',
     fields: [
-      f('نوع الهوية', 'identification.idType', { list: 'IdentificationType' }, true),
-      f('رقم الموحدة / الجنسية', 'identification.idNumber', 'text', true),
-      f('بلد الإصدار', 'identification.issuingCountry', { list: 'بلد الإصدار' }),
-      f('السجل', 'identification.recordNumber'),
-      f('الصحيفة', 'identification.pageNumber'),
+      ...ID_FIELDS,
       f('الرقم الإحصائي', 'censusNumber'),
       f('الجنس', 'gender', { list: 'Gender' }, true),
       f('الجنسية', 'nationality', { list: 'بلد الولادة' }, true),
