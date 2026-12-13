@@ -4,6 +4,7 @@ import * as Device from 'expo-device';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 
+import { IS_PUBLIC } from './edition';
 import { USERSCRIPT_SOURCE } from './userscript.generated';
 
 /**
@@ -17,6 +18,10 @@ import { USERSCRIPT_SOURCE } from './userscript.generated';
 const REPO = 'mchacoll/emishelper6';
 const BASE = `https://github.com/${REPO}/releases/latest/download/`;
 const K_OTA = 'ota_script_v1';
+// قناة التحديث لكل نسخة: «مُعين EMIS» حزمة مستقلّة بملفات تحديث خاصّة بها،
+// فلا يختلط تحديثها بتحديث «بوابة EMIS» رغم نشرهما في نفس الإصدار.
+const PREFIX = IS_PUBLIC ? 'moein' : 'emishelper';
+const MANIFEST = IS_PUBLIC ? 'version.moein.json' : 'version.json';
 
 export type Manifest = {
   version: string; // إصدار التطبيق (للعرض)
@@ -50,7 +55,7 @@ export function newer(a: string, b: string): boolean {
 
 export async function fetchManifest(): Promise<Manifest | null> {
   try {
-    const r = await fetch(BASE + 'version.json?t=' + Date.now(), { headers: { 'Cache-Control': 'no-cache' } });
+    const r = await fetch(BASE + MANIFEST + '?t=' + Date.now(), { headers: { 'Cache-Control': 'no-cache' } });
     if (!r.ok) return null;
     const m = await r.json();
     if (!m || typeof m.versionCode !== 'number') return null;
@@ -92,12 +97,12 @@ export async function updateScript(m: Manifest, currentVersion: string): Promise
   }
 }
 
-const UNIVERSAL = 'emishelper.apk';
+const UNIVERSAL = `${PREFIX}.apk`;
 /** ملف APK المناسب لمعالج هذا الهاتف */
 export function apkName(): string {
   const abis = Device.supportedCpuArchitectures || [];
-  if (abis.includes('arm64-v8a')) return 'emishelper-arm64-v8a.apk';
-  if (abis.includes('armeabi-v7a')) return 'emishelper-armeabi-v7a.apk';
+  if (abis.includes('arm64-v8a')) return `${PREFIX}-arm64-v8a.apk`;
+  if (abis.includes('armeabi-v7a')) return `${PREFIX}-armeabi-v7a.apk`;
   return UNIVERSAL;
 }
 /** حجم التنزيل بالميغابايت (إن عُرف) */
