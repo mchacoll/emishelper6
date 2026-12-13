@@ -451,8 +451,7 @@ function Main() {
       return false;
     }
     lastCheck.current = Date.now();
-    // (v8.62) نافذة تحديث التطبيق تظهر لكل المستخدمين؛ تنبيه تحديث السكربت للمالك فقط (يُحدَّث بصمت عند الآخرين)
-    const owner = settingsRef.current.owner;
+    // (v8.82) أُلغي وضع المالك: نافذة تحديث التطبيق تظهر للجميع، والسكربت يُحدَّث بصمت تلقائياً
     if (m.versionCode > installedBuild()) {
       setUpdate(m);
       setPendingUpdate(m);
@@ -461,8 +460,8 @@ function Main() {
     const ns = await updateScript(m, scriptRef.current?.version || '0');
     if (ns) {
       setScript(ns);
-      // غير المالك: السكربت يُحدَّث بصمت ويُطبَّق عند فتح الصفحات في المرة القادمة
-      if (!owner && !manual) return true;
+      // تلقائياً: بصمت، ويُطبَّق عند فتح الصفحات في المرة القادمة
+      if (!manual) return true;
       Alert.alert('تم تحديث السكربت', `السكربت الآن v${ns.version}. إعادة تحميل الصفحتين لتطبيقه؟`, [
         { text: 'لاحقاً', style: 'cancel' },
         { text: 'إعادة التحميل', onPress: () => setReloadKey(k => ({ site: k.site + 1, emis: k.emis + 1 })) },
@@ -3203,7 +3202,7 @@ function Main() {
         onClose={() => setShowSettings(false)}
         onSave={s => {
           // المظهر ووضع المالك يُحفظان فوراً عند تغييرهما، فلا تُرجعهما نسخة الإعدادات المفتوحة
-          saveSettings({ ...s, theme: settingsRef.current.theme, owner: settingsRef.current.owner, nameMode: settingsRef.current.nameMode });
+          saveSettings({ ...s, theme: settingsRef.current.theme, nameMode: settingsRef.current.nameMode });
           setShowSettings(false);
           toast('تم حفظ الإعدادات');
         }}
@@ -3259,16 +3258,8 @@ function Main() {
         onCheckUpdate={() => checkUpdates(true)}
         onShareApp={shareApp}
         sharing={sharing}
-        owner={!!settings.owner}
         theme={settings.theme || 'auto'}
         onTheme={t => saveSettings({ ...settings, theme: t })}
-        onToggleOwner={() => {
-          const owner = !settings.owner;
-          saveSettings({ ...settings, owner });
-          toast(owner ? 'وضع المالك مفعّل: تظهر لك التحديثات في هذا الهاتف' : 'أُلغي وضع المالك: لا تظهر نوافذ التحديث');
-          if (owner) setTimeout(() => checkUpdatesRef.current(true), 500);
-          else setPendingUpdate(null);
-        }}
         versionText={`التطبيق v${installedVersion()} (بناء ${installedBuild()}) · السكربت v${script?.version || '?'}`}
       />
           </View>

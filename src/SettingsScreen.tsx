@@ -36,8 +36,6 @@ export function SettingsScreen(props: {
   onCheckUpdate: () => void;
   onShareApp: () => void;
   sharing: number | null; // تقدّم تنزيل ملف المشاركة
-  owner: boolean;
-  onToggleOwner: () => void;
   theme: 'auto' | 'light' | 'dark';
   onTheme: (t: 'auto' | 'light' | 'dark') => void;
   versionText: string;
@@ -210,16 +208,8 @@ export function SettingsScreen(props: {
 
           <SectionTitle>الإصدار</SectionTitle>
           <Card style={{ padding: 14, gap: 10 }}>
-            {/* ضغطة مطوّلة 3 ثوانٍ على رقم الإصدار: تفعيل/إلغاء وضع المالك (التحديثات لهذا الهاتف فقط) */}
-            <Pressable onLongPress={props.onToggleOwner} delayLongPress={3000}>
-              <T style={{ fontSize: 12, color: colors.muted }}>
-                {props.versionText}
-                {props.owner ? '  · وضع المالك' : ''}
-              </T>
-            </Pressable>
-            {props.owner ? (
-              <Button kind="soft" icon="cloud-download-outline" label="التحقق من التحديث" onPress={props.onCheckUpdate} compact />
-            ) : null}
+            <T style={{ fontSize: 12, color: colors.muted }}>{props.versionText}</T>
+            <Button kind="soft" icon="cloud-download-outline" label="التحقق من التحديث" onPress={props.onCheckUpdate} compact />
             <Button kind="ghost" icon="star-four-points-outline" label="ما الجديد في التحديثات" onPress={() => setShowNews(true)} compact />
             <Button
               kind="ghost"
