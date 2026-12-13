@@ -1,6 +1,7 @@
 /* (v8.60) الرئيسية بالتصميم «ب»: رأس ملوّن فيه اسم المدرسة والمزامنة، أرقام المدرسة، الأقسام، وتوزيع الطلاب على الصفوف */
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
+import { IS_PUBLIC } from './edition';
 import { colors, ROW, themed } from './theme';
 import { Icon, type IconName, T } from './ui';
 
@@ -104,7 +105,7 @@ export function HomeScreen(props: {
 
       {/* (v8.65) موقع الطلاب و EMIS والأدوات: أيقونات ملونة كبيرة في الأعلى */}
       <View style={[styles.grid, { marginTop: 16 }]}>
-        <BigTile icon="web" color={colors.pink} title="موقع الطلاب" sub="الاستمارات" onPress={() => props.onGo('site')} />
+        {IS_PUBLIC ? null : <BigTile icon="web" color={colors.pink} title="موقع الطلاب" sub="الاستمارات" onPress={() => props.onGo('site')} />}
         <BigTile icon="bank" color={colors.navy} title="EMIS" sub="النظام الرسمي" onPress={() => props.onGo('emis')} />
         <BigTile icon="toolbox" color={colors.orange} title="الأدوات" sub="السجلات والكشوف" onPress={() => props.onGo('tools')} />
       </View>

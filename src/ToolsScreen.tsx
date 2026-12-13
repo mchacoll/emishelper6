@@ -2,6 +2,7 @@ import { type MutableRefObject, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IS_PUBLIC } from './edition';
 import { NameModePicker } from './NameModePicker';
 import type { NameMode } from './roster';
 import { colors, fonts, radius, ROW, themed } from './theme';
@@ -120,8 +121,10 @@ export function ToolsScreen(props: {
   ];
   const norm = (t: string) => t.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase();
   const nq = norm(q.trim());
+  // النسخة العامة: إخفاء الأدوات الخاصة بمدرسة بعينها أو بموقع الطلاب
+  const hidePublic: Set<ToolKey> = new Set(['qeedAzadi', 'sheetWj', 'auditSite', 'compare', 'placeFix']);
   const shown = groups
-    .map(g => ({ ...g, items: nq ? g.items.filter(it => norm(`${it.title} ${it.sub} ${g.title}`).includes(nq)) : g.items }))
+    .map(g => ({ ...g, items: g.items.filter(it => !(IS_PUBLIC && hidePublic.has(it.k)) && (!nq || norm(`${it.title} ${it.sub} ${g.title}`).includes(nq))) }))
     .filter(g => g.items.length);
   const TONE = {
     gold: { bg: colors.goldSoft, fg: '#B98A2E' },

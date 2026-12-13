@@ -47,6 +47,7 @@ import { Onboarding } from './src/Onboarding';
 import { type Op, OpsScreen, opsToRows } from './src/OpsScreen';
 import { DEFAULT_SETTINGS, normalizedSchools, normUrl, type Settings } from './src/settings';
 import { type LogLine, SettingsScreen } from './src/SettingsScreen';
+import { APP_NAME, IS_PUBLIC } from './src/edition';
 import { colors, ROW, setThemeName, themeName, themed } from './src/theme';
 import { Icon, IconButton, type IconName, T } from './src/ui';
 import { UpdateModal } from './src/UpdateModal';
@@ -158,7 +159,7 @@ function Main() {
   // (v8.24) وضع النهار/الليل: يُضبط قبل رسم أي شاشة في هذه الدورة
   // (v8.46) الوضع الليلي محذوف: المظهر نهاري دائماً
   setThemeName('light');
-  const [active, setActive] = useState<Tab>('site');
+  const [active, setActive] = useState<Tab>(IS_PUBLIC ? 'emis' : 'site');
   const [showSettings, setShowSettings] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showOps, setShowOps] = useState(false);
@@ -348,7 +349,7 @@ function Main() {
   const emisRef = useRef<WebView>(null);
   const views: Record<Pane, RefObject<WebView | null>> = { site: siteRef, emis: emisRef };
   const canBack = useRef<Record<Pane, boolean>>({ site: false, emis: false });
-  const activeRef = useRef<Tab>('site');
+  const activeRef = useRef<Tab>(IS_PUBLIC ? 'emis' : 'site');
   const emisStale = useRef(false); // أُضيف طالب: حدّث صفحة EMIS عند فتحها ليظهر العدد الجديد
   activeRef.current = active;
   const settingsRef = useRef(settings);
@@ -3294,7 +3295,7 @@ function Main() {
 
       <View style={[styles.fill, { backgroundColor: colors.bg }]}>
         <View style={[styles.fill, split ? { flexDirection: 'column' } : null]}>
-          {renderPane('site')}
+          {IS_PUBLIC ? null : renderPane('site')}
           {split && <View style={styles.divider} />}
           {renderPane('emis')}
         </View>

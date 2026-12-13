@@ -2,8 +2,8 @@
    تختار الصف والشعبة والمادة والامتحان (حسب EMIS)، ثم تُدخل الدرجات بلوحة مفاتيح كبيرة
    مع انتقال تلقائي للطالب التالي وتلوين فوري. وضعان: «كل الطلاب» أو «طالب واحد».
    غ = غائب · م = مؤجّل (كما في EMIS). الإرسال يحفظ المتغيّر فقط في EMIS مع تأكيد مسبق. */
-import { type ReactNode, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { colors, ROW, themed } from './theme';
 import { Icon, T } from './ui';
@@ -60,6 +60,7 @@ export function GradesScreen(props: {
 }) {
   const s = props.state;
   const [q, setQ] = useState('');
+  const [picking, setPicking] = useState<null | 'stage' | 'subject' | 'room' | 'exam'>(null);
   const exam = examById(s);
   const max = exam?.max ?? 100;
   const pass = Math.ceil(max / 2);
@@ -124,22 +125,32 @@ export function GradesScreen(props: {
     else props.onFocus(undefined);
   };
 
-  const chip = (label: string, on: boolean, onPress: () => void, dim?: boolean, locked?: boolean) => (
+  /* حقل اختيار مُدمَج يفتح قائمة منبثقة */
+  const field = (k: 'stage' | 'subject' | 'room' | 'exam', label: string, value: string | undefined, enabled: boolean, loading: boolean) => (
     <Pressable
-      key={label + (on ? '1' : '0')}
-      onPress={locked ? undefined : onPress}
-      style={[st.chip, on && st.chipOn, dim && { opacity: 0.4 }]}
+      disabled={!enabled}
+      onPress={() => setPicking(k)}
+      style={[st.field, !enabled && { opacity: 0.45 }, picking === k && st.fieldOn]}
     >
-      {locked ? <Icon name="lock" size={12} color={colors.muted} /> : null}
-      <T bold style={{ fontSize: 13, color: on ? '#fff' : colors.text }}>{label}</T>
+      <T style={st.fieldLabel}>{label}</T>
+      <View style={st.fieldRow}>
+        {loading ? (
+          <ActivityIndicator size="small" color={colors.navy} />
+        ) : (
+          <T bold numberOfLines={1} style={{ flex: 1, fontSize: 13.5, color: value ? colors.text : colors.muted }}>{value || 'اختر…'}</T>
+        )}
+        <Icon name="chevron-down" size={18} color={colors.muted} />
+      </View>
     </Pressable>
   );
 
-  const scroller = (children: ReactNode) => (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, flexDirection: ROW, paddingHorizontal: 10 }} style={{ marginHorizontal: -16 }}>
-      {children}
-    </ScrollView>
-  );
+  type PickItem = { id: number; name: string; max?: number; calc?: boolean };
+  const pickCfg: { title: string; items: PickItem[]; sel?: number; pick: (id: number) => void } | null =
+    picking === 'stage' ? { title: 'اختر المرحلة', items: s.stages, sel: s.stageId, pick: props.onPickStage }
+      : picking === 'subject' ? { title: 'اختر المادة', items: s.subjects, sel: s.subjId, pick: props.onPickSubject }
+        : picking === 'room' ? { title: 'اختر الشعبة', items: s.rooms, sel: s.roomId, pick: props.onPickRoom }
+          : picking === 'exam' ? { title: 'اختر الامتحان', items: s.exams, sel: s.examId, pick: props.onPickExam }
+            : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -164,27 +175,46 @@ export function GradesScreen(props: {
         </View>
       </View>
 
-      {/* المحدِّدات المتتالية */}
-      <View style={{ gap: 6, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border }}>
-        {s.loadingStages && !s.stages.length ? (
-          <ActivityIndicator color={colors.navy} style={{ padding: 8 }} />
-        ) : !s.stages.length ? (
-          <Pressable onPress={props.onReloadStages} style={[st.card, { marginHorizontal: 16 }]}>
-            <T style={{ color: colors.red, fontSize: 13 }}>{s.error || 'تعذّرت قراءة الصفوف — اضغط لإعادة المحاولة'}</T>
-          </Pressable>
-        ) : (
-          scroller(s.stages.map(x => chip(x.name, s.stageId === x.id, () => props.onPickStage(x.id))))
-        )}
-
-        {s.stageId ? (
-          s.loadingSubjects ? <ActivityIndicator color={colors.navy} style={{ padding: 4 }} /> : scroller(s.subjects.map(x => chip(x.name, s.subjId === x.id, () => props.onPickSubject(x.id))))
-        ) : null}
-
-        {s.subjId && !s.loadingMeta ? scroller(s.rooms.map(x => chip(x.name, s.roomId === x.id, () => props.onPickRoom(x.id)))) : null}
-        {s.subjId && s.loadingMeta ? <ActivityIndicator color={colors.navy} style={{ padding: 4 }} /> : null}
-
-        {s.subjId && !s.loadingMeta && s.exams.length ? scroller(s.exams.map(x => chip(x.name, s.examId === x.id, () => props.onPickExam(x.id), x.calc, x.calc))) : null}
+      {/* شريط الاختيار المُدمَج */}
+      <View style={st.selBar}>
+        {field('stage', 'المرحلة', stage?.name, true, !!s.loadingStages && !s.stages.length)}
+        {field('subject', 'المادة', subj?.name, !!s.stageId, !!s.loadingSubjects)}
+        {field('room', 'الشعبة', room?.name, !!s.subjId, !!s.loadingMeta)}
+        {field('exam', 'الامتحان', exam?.name, !!s.subjId && !s.loadingMeta && !!s.exams.length, false)}
       </View>
+
+      {/* القائمة المنبثقة للاختيار */}
+      <Modal visible={!!picking} transparent animationType="slide" onRequestClose={() => setPicking(null)}>
+        <Pressable style={st.sheetBg} onPress={() => setPicking(null)}>
+          <Pressable style={st.sheet} onPress={() => undefined}>
+            <View style={st.grip} />
+            <View style={st.sheetHead}>
+              <T bold style={{ flex: 1, fontSize: 15.5, color: colors.text }}>{pickCfg?.title}</T>
+              <Pressable onPress={() => setPicking(null)} hitSlop={10}><Icon name="close" size={20} color={colors.muted} /></Pressable>
+            </View>
+            {picking === 'stage' && !s.stages.length ? (
+              <Pressable onPress={() => props.onReloadStages()} style={st.item}>
+                <Icon name="refresh" size={18} color={colors.red} />
+                <T style={{ flex: 1, color: colors.red, fontSize: 14 }}>{s.error || 'تعذّرت القراءة — إعادة المحاولة'}</T>
+              </Pressable>
+            ) : (
+              <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ paddingBottom: 10 }}>
+                {pickCfg?.items.map(x => {
+                  const locked = picking === 'exam' && !!x.calc;
+                  const sel = pickCfg.sel === x.id;
+                  return (
+                    <Pressable key={x.id} disabled={locked} onPress={() => { pickCfg.pick(x.id); setPicking(null); }} style={[st.item, sel && st.itemOn]}>
+                      {sel ? <Icon name="check-circle" size={20} color={colors.navy} /> : <Icon name="circle-outline" size={20} color={colors.border} />}
+                      <T bold={sel} style={{ flex: 1, fontSize: 14.5, color: locked ? colors.muted : colors.text }}>{x.name}</T>
+                      {locked ? <Icon name="lock" size={15} color={colors.muted} /> : picking === 'exam' && x.max ? <T style={{ fontSize: 11.5, color: colors.muted }}>العظمى {x.max}</T> : null}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* سطر المعلومات */}
       {ready ? (
@@ -308,9 +338,9 @@ function KeyPad(props: { name: string; value: string; fg: string; onKey: (k: str
           <T bold style={{ fontSize: 18, color: props.value ? props.fg : colors.muted }}>{props.value || '—'}</T>
         </View>
       </View>
-      <View style={st.krow}><Btn k="7" /><Btn k="8" /><Btn k="9" /></View>
-      <View style={st.krow}><Btn k="4" /><Btn k="5" /><Btn k="6" /></View>
       <View style={st.krow}><Btn k="1" /><Btn k="2" /><Btn k="3" /></View>
+      <View style={st.krow}><Btn k="4" /><Btn k="5" /><Btn k="6" /></View>
+      <View style={st.krow}><Btn k="7" /><Btn k="8" /><Btn k="9" /></View>
       <View style={st.krow}>
         <Btn k="غ" label="غ غائب" tone="red" />
         <Btn k="0" />
@@ -341,8 +371,17 @@ const st = themed(() => StyleSheet.create({
   seg: { flexDirection: ROW, backgroundColor: colors.bg, borderRadius: 10, padding: 2, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   segBtn: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 8 },
   segOn: { backgroundColor: colors.navy },
-  chip: { flexDirection: ROW, alignItems: 'center', gap: 4, paddingHorizontal: 13, paddingVertical: 8, borderRadius: 11, backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  chipOn: { backgroundColor: colors.navy, borderColor: colors.navy },
+  selBar: { flexDirection: ROW, flexWrap: 'wrap', gap: 8, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  field: { width: '47%', flexGrow: 1, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 13, backgroundColor: colors.card, borderWidth: 1.5, borderColor: colors.border },
+  fieldOn: { borderColor: colors.navy },
+  fieldLabel: { fontSize: 11, color: colors.muted, marginBottom: 2 },
+  fieldRow: { flexDirection: ROW, alignItems: 'center', gap: 6 },
+  sheetBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: colors.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingBottom: 26, paddingTop: 8 },
+  grip: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, marginBottom: 10 },
+  sheetHead: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingBottom: 8, marginBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  item: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingHorizontal: 6, paddingVertical: 13, borderRadius: 12 },
+  itemOn: { backgroundColor: colors.bg },
   card: { padding: 13, borderRadius: 12, backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   meta: { flexDirection: ROW, alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 8 },
   search: { flexDirection: ROW, alignItems: 'center', gap: 8, marginHorizontal: 12, marginBottom: 2, paddingHorizontal: 12, height: 42, borderRadius: 12, backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
@@ -357,7 +396,7 @@ const st = themed(() => StyleSheet.create({
   send: { flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 9, height: 52, borderRadius: 15, backgroundColor: colors.navy },
   khead: { flexDirection: ROW, alignItems: 'center', gap: 10 },
   kval: { minWidth: 64, height: 44, paddingHorizontal: 10, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  krow: { flexDirection: ROW, gap: 7 },
+  krow: { flexDirection: 'row', gap: 7 },
   kbtn: { height: 50, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   knext: { flex: 1, height: 50, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.navy },
 }));

@@ -3,6 +3,7 @@ import { Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { normalizedSchools, normUrl, type SchoolRule, type Settings } from './settings';
+import { APP_NAME, IS_PUBLIC } from './edition';
 import { authenticate, lockUnavailable } from './AppLock';
 import { CHANGELOG } from './changelog';
 import { NameModePicker } from './NameModePicker';
@@ -87,7 +88,7 @@ export function SettingsScreen(props: {
               </View>
             </Pressable>
           ) : null}
-          <SectionTitle>الاستمارات والكشوف</SectionTitle>
+          <SectionTitle>{IS_PUBLIC ? 'الكشوف والسجلات' : 'الاستمارات والكشوف'}</SectionTitle>
           <Card style={{ padding: 12 }}>
             <NameModePicker value={props.nameMode} onChange={props.onNameMode} />
           </Card>
@@ -111,17 +112,21 @@ export function SettingsScreen(props: {
             />
           </Card>
 
-          <SectionTitle>طريقة العمل</SectionTitle>
-          <Card>
-            <SettingRow
-              icon="swap-horizontal"
-              title="التنقل التلقائي بين الشاشتين"
-              subtitle="عرض EMIS تلقائياً أثناء التعبئة من Excel."
-              value={d.autoSwitch}
-              onChange={v => set('autoSwitch', v)}
-              last
-            />
-          </Card>
+          {IS_PUBLIC ? null : (
+            <>
+              <SectionTitle>طريقة العمل</SectionTitle>
+              <Card>
+                <SettingRow
+                  icon="swap-horizontal"
+                  title="التنقل التلقائي بين الشاشتين"
+                  subtitle="عرض EMIS تلقائياً أثناء التعبئة من Excel."
+                  value={d.autoSwitch}
+                  onChange={v => set('autoSwitch', v)}
+                  last
+                />
+              </Card>
+            </>
+          )}
 
           <SectionTitle>العرض</SectionTitle>
           <Card>
@@ -143,36 +148,40 @@ export function SettingsScreen(props: {
 
           <SectionTitle>الروابط</SectionTitle>
           <Card style={{ padding: 14, gap: 12 }}>
-            <UrlField icon="school-outline" label="موقع الطلاب" value={d.siteUrl} onChange={v => set('siteUrl', v)} />
+            {IS_PUBLIC ? null : <UrlField icon="school-outline" label="موقع الطلاب" value={d.siteUrl} onChange={v => set('siteUrl', v)} />}
             <UrlField icon="bank-outline" label="EMIS" value={d.emisUrl} onChange={v => set('emisUrl', v)} />
           </Card>
 
           <Button kind="gold" icon="content-save" label="حفظ الإعدادات" onPress={save} style={{ marginTop: 8 }} />
 
-          <SectionTitle>المدارس</SectionTitle>
-          <Card>
-            {schools.map((r, i) => {
-              const isDef = !r.key;
-              return (
-                <Pressable key={i} onPress={() => setEditing({ index: i, rule: r })} style={[styles.schoolRow, i < schools.length - 1 && styles.schoolBorder]}>
-                  <Icon name={isDef ? 'home-group' : 'school-outline'} size={20} color={colors.navy} />
-                  <View style={{ flex: 1 }}>
-                    <T bold style={{ fontSize: 14 }}>
-                      {isDef ? 'باقي المدارس' : r.key}
-                    </T>
-                    <T style={{ fontSize: 12, color: colors.muted }} numberOfLines={1}>
-                      {r.mode === 'form' ? 'كل الحقول حسب استمارة الطالب' : [r.gov, r.place, r.city].filter(Boolean).join(' / ') || 'ثابت'}
-                    </T>
-                  </View>
-                  <Icon name="pencil-outline" size={18} color={colors.muted} />
-                </Pressable>
-              );
-            })}
-          </Card>
-          <Button kind="ghost" icon="plus" label="إضافة مدرسة" onPress={() => setEditing({ index: -1, rule: { key: '', mode: 'form' } })} compact />
-          <T style={{ fontSize: 11, color: colors.muted, lineHeight: 17 }}>
-            تُعرف المدرسة بكلمة من اسمها. «ثابت»: المكان والمدينة ولغة الدراسة من هنا. «حسب الاستمارة»: من استمارة كل طالب. احفظ الإعدادات بعد التعديل.
-          </T>
+          {IS_PUBLIC ? null : (
+            <>
+              <SectionTitle>المدارس</SectionTitle>
+              <Card>
+                {schools.map((r, i) => {
+                  const isDef = !r.key;
+                  return (
+                    <Pressable key={i} onPress={() => setEditing({ index: i, rule: r })} style={[styles.schoolRow, i < schools.length - 1 && styles.schoolBorder]}>
+                      <Icon name={isDef ? 'home-group' : 'school-outline'} size={20} color={colors.navy} />
+                      <View style={{ flex: 1 }}>
+                        <T bold style={{ fontSize: 14 }}>
+                          {isDef ? 'باقي المدارس' : r.key}
+                        </T>
+                        <T style={{ fontSize: 12, color: colors.muted }} numberOfLines={1}>
+                          {r.mode === 'form' ? 'كل الحقول حسب استمارة الطالب' : [r.gov, r.place, r.city].filter(Boolean).join(' / ') || 'ثابت'}
+                        </T>
+                      </View>
+                      <Icon name="pencil-outline" size={18} color={colors.muted} />
+                    </Pressable>
+                  );
+                })}
+              </Card>
+              <Button kind="ghost" icon="plus" label="إضافة مدرسة" onPress={() => setEditing({ index: -1, rule: { key: '', mode: 'form' } })} compact />
+              <T style={{ fontSize: 11, color: colors.muted, lineHeight: 17 }}>
+                تُعرف المدرسة بكلمة من اسمها. «ثابت»: المكان والمدينة ولغة الدراسة من هنا. «حسب الاستمارة»: من استمارة كل طالب. احفظ الإعدادات بعد التعديل.
+              </T>
+            </>
+          )}
 
           <SectionTitle>الدعم</SectionTitle>
           <Card style={{ padding: 14, gap: 10 }}>
@@ -236,7 +245,7 @@ export function SettingsScreen(props: {
           />
 
           <T style={{ color: colors.muted, fontSize: 12, textAlign: 'center', marginTop: 12 }}>
-            بوابة EMIS
+            {APP_NAME}
           </T>
         </ScrollView>
         <SchoolEditor value={editing} onSave={putRule} onClose={() => setEditing(null)} />
