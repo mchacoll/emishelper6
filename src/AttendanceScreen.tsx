@@ -191,11 +191,18 @@ export function AttendanceScreen(props: {
                     {s.taken ? 'أُخذ الغياب' : 'لم يُؤخذ بعد'}
                   </T>
                 </View>
-                <Pressable onPress={props.onAllPresent} hitSlop={6}>
-                  <T style={{ fontSize: 11.5, color: colors.muted, textDecorationLine: 'underline' }}>الكل حاضر</T>
-                </Pressable>
               </View>
             </View>
+          ) : null}
+          {/* (v8.69) زر واضح: كل طلاب الشعبة حاضرون ويُحفظ في EMIS */}
+          {room && s.rows.length && !s.loading ? (
+            <Pressable onPress={props.onAllPresent} disabled={s.saving} style={({ pressed }) => [styles.allBtn, pressed && { opacity: 0.85 }]}>
+              <Icon name="check-all" size={20} color="#fff" />
+              <T bold style={{ color: '#fff', fontSize: 15 }}>
+                الكل حاضر
+              </T>
+              <T style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11.5 }}>وحفظ في EMIS</T>
+            </Pressable>
           ) : null}
           {s.rows.length > 12 ? (
             <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
@@ -389,6 +396,7 @@ const styles = themed(() =>
     num: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' },
     type: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(229,72,77,0.4)', backgroundColor: colors.card },
     bar: { position: 'absolute', left: 16, right: 16, bottom: 18, flexDirection: ROW, alignItems: 'center', gap: 12, backgroundColor: '#1E1B3A', borderRadius: 20, paddingVertical: 12, paddingHorizontal: 14, shadowColor: '#1E1B3A', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 12 },
+    allBtn: { flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 8, marginHorizontal: 16, marginBottom: 10, backgroundColor: colors.green, borderRadius: 16, paddingVertical: 12 },
     saveBtn: { flexDirection: ROW, alignItems: 'center', gap: 6, backgroundColor: '#FF7A59', borderRadius: 13, paddingHorizontal: 16, paddingVertical: 10 },
     recRow: { flexDirection: ROW, alignItems: 'center', gap: 12, padding: 12 },
     big: { width: 52, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },

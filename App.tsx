@@ -2901,7 +2901,23 @@ function Main() {
               onDate={d => attGuard(() => (attRef.current.roomId && attRef.current.stageId ? attLoadDay(attRef.current.stageId, attRef.current.roomId, d) : setAtt(a => ({ ...a, date: d }))))}
               onToggle={attToggle}
               onType={attType}
-              onAllPresent={() => setAtt(a => ({ ...a, rows: a.rows.map(r => ({ ...r, absent: false, type: '' })) }))}
+              onAllPresent={() =>
+                Alert.alert('الكل حاضر', `تسجيل كل طلاب الشعبة (${att.rows.length}) حاضرين وحفظ الغياب في EMIS؟`, [
+                  { text: 'إلغاء', style: 'cancel' },
+                  {
+                    text: 'نعم، احفظ',
+                    onPress: () => {
+                      setAtt(a => ({ ...a, rows: a.rows.map(r => ({ ...r, absent: false, type: '' })) }));
+                      setTimeout(() => {
+                        const a = attRef.current;
+                        // الكل حاضر ومأخوذ مسبقاً بدون غائبين: لا شيء يُرسل
+                        if (a.taken && !attChanges(a)) return toast('الكل حاضر — محفوظ مسبقاً في EMIS');
+                        attSave();
+                      }, 120);
+                    },
+                  },
+                ])
+              }
               onSave={attSave}
               onReloadClasses={attLoadClasses}
               onLoadRecord={attLoadRecord}
