@@ -2722,6 +2722,7 @@ function Main() {
     if (r.action === 'classes') {
       if (r.error || !r.stages) return setAtt(x => ({ ...x, classesLoading: false, error: r.error || 'تعذّرت قراءة الصفوف' }));
       const stages = r.stages.filter(x => x.rooms.length);
+      if (!stages.length) return setAtt(x => ({ ...x, classesLoading: false, error: 'لا توجد صفوف لهذه المدرسة في EMIS — اضغط لإعادة المحاولة' }));
       AsyncStorage.setItem(K_ATT_CLASSES, JSON.stringify(stages)).catch(() => {});
       setAtt(x => ({ ...x, classesLoading: false, stages }));
       setPeople(p => (p.one?.isNew && p.kind === 'students' ? { ...p, one: { ...p.one, rooms: roomsList(stages) } } : p));

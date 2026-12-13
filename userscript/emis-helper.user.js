@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.78.0
+// @version      8.80.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -4282,7 +4282,7 @@
               studyLanguage: T(r.studyLanguage) || DEFAULTS.studyLanguage, economicLevel: T(r.economicLevel),
               isCoveredBySocialWelfare: r.isCoveredBySocialWelfare === true || r.isCoveredBySocialWelfare === 'true',
               isDroppedOutFromSchool: false, lastYearResult: 3,
-              schoolId: sid, stageId, classRoomId: classRoomId || null, ageExceptionReason: null, genderExceptionReason: null,
+              schoolId: sid, stageId, classRoomId: classRoomId > 0 ? classRoomId : null, ageExceptionReason: null, genderExceptionReason: null,
               address: {
                 addressType: 1, countryStructureId: place, town: T(a.town), area: T(a.area), quarter: T(a.quarter), street: T(a.street),
                 apartmentNumber: '', buildingNumber: '', address1: T(a.address1), address2: T(a.address2), closestLocation: T(a.closestLocation) || '0',
@@ -4428,7 +4428,7 @@
       return attYear;
     };
     const attDay = async (schoolId, stageId, classroomId, date, onlyAbs, size) => {
-      const j = await emisApi('/DailyAbsence/GetDailyAbsences?' + qs({ date, showOnlyAbsences: onlyAbs ? 'true' : 'false', schoolId, stageId, classroomId, page: 1, rowsPerPage: size || 1000, sortBy: 'name', sortOrder: 'asc' }));
+      const j = await emisApi('/DailyAbsence/GetDailyAbsences?' + qs({ date, showOnlyAbsences: onlyAbs ? 'true' : 'false', schoolId, stageId, classroomId: Number(classroomId) > 0 ? classroomId : undefined, page: 1, rowsPerPage: size || 1000, sortBy: 'name', sortOrder: 'asc' }));
       const d = (j && j.data) || {};
       const total = j && (typeof j.meta === 'number' ? j.meta : j.meta && j.meta.total);
       return { id: d.id || 0, taken: !!d.absenceTaken, rows: d.data || [], total: total == null ? (d.data || []).length : total };
@@ -4443,8 +4443,12 @@
           if (!schoolId) throw new Error('افتح المدرسة في EMIS («إدارة الطلاب») ثم أعد المحاولة');
           if (action === 'classes') {
             const stages = (await optList('/selectoption/getschoolstages/' + schoolId)).map(x => ({ id: Number(oVal(x)), name: oTxt(x) }));
+            if (!stages.length) throw new Error('لا توجد صفوف مسجّلة لهذه المدرسة في EMIS');
             for (const st of stages) {
-              st.rooms = (await optList('/selectoption/getClassRooms?' + qs({ stageId: st.id, schoolId }))).map(x => ({ id: Number(oVal(x)), name: oTxt(x) }));
+              let rooms = [];
+              try { rooms = (await optList('/selectoption/getClassRooms?' + qs({ stageId: st.id, schoolId }))).map(x => ({ id: Number(oVal(x)), name: oTxt(x) })).filter(x => x.id > 0); } catch { rooms = []; }
+              // (v8.80) مدرسة/صف بلا شعب: يُعرض الصف نفسه «بدون شعبة» (رقم سالب = بلا شعبة)
+              st.rooms = rooms.length ? rooms : [{ id: -st.id, name: 'بدون شعبة' }];
             }
             return out({ schoolId, stages });
           }
@@ -4453,7 +4457,7 @@
             return out({ key: a.key, sessionId: d.id, taken: d.taken, rows: d.rows.map(r => ({ id: r.studentId, name: r.name || '', absent: !!r.isAbsent, leave: !!r.hasLeave, type: r.absenceType || '', sessions: r.numOfSessionAbsences || 0 })) });
           }
           if (action === 'save') {
-            const body = { ...(a.sessionId > 0 ? { id: a.sessionId } : {}), schoolId: Number(schoolId), stageId: Number(a.stageId) || 0, classroomId: Number(a.classroomId), absenceTaken: true, academicYearId: await attYearId(), date: a.date, studentDailyAbsences: (a.absent || []).map(x => ({ studentId: Number(x.id), absenceType: x.type || 'غائب بدون عذر' })) };
+            const body = { ...(a.sessionId > 0 ? { id: a.sessionId } : {}), schoolId: Number(schoolId), stageId: Number(a.stageId) || 0, classroomId: Number(a.classroomId) > 0 ? Number(a.classroomId) : null, absenceTaken: true, academicYearId: await attYearId(), date: a.date, studentDailyAbsences: (a.absent || []).map(x => ({ studentId: Number(x.id), absenceType: x.type || 'غائب بدون عذر' })) };
             await emisSend('POST', '/DailyAbsence/AddDailyAbsences', body);
             const d = await attDay(schoolId, a.stageId, a.classroomId, a.date, false);
             return out({ key: a.key, ok: true, sessionId: d.id, taken: d.taken, rows: d.rows.map(r => ({ id: r.studentId, name: r.name || '', absent: !!r.isAbsent, leave: !!r.hasLeave, type: r.absenceType || '', sessions: r.numOfSessionAbsences || 0 })) });
