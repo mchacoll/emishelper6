@@ -1,5 +1,6 @@
 import { ActivityIndicator, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { lc } from './roster';
 
 import { colors, radius, ROW, themed } from './theme';
 import { Button, Icon, IconButton, SyncButton, T } from './ui';
@@ -36,7 +37,7 @@ export function mergeStats(s: StatsState): StatRow[] {
       map.set(g.key, r);
     }
   }
-  return [...map.values()].sort((a, b) => ord(a.key) - ord(b.key) || a.room.localeCompare(b.room, 'ar'));
+  return [...map.values()].sort((a, b) => ord(a.key) - ord(b.key) || lc(a.room, b.room));
 }
 const tot = (g?: StatGroup) => (g ? g.m + g.f + g.u : 0);
 

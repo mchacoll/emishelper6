@@ -112,6 +112,23 @@ export const arKey = (s: string) =>
     .replace(/ء/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+/** (v8.81) مقارنة نصوص بمُقارِن واحد محفوظ. localeCompare(…,'ar') كان يُنشئ مُقارِناً جديداً
+    في كل مقارنة — بطيء جداً على الهاتف مع مئات الطلاب (سبب التعليق عند الفتح) */
+const COLL = new Map<string, (a: string, b: string) => number>();
+export const lc = (a: string, b: string, loc = 'ar', numeric = false): number => {
+  const k = loc + (numeric ? '#' : '');
+  let f = COLL.get(k);
+  if (!f) {
+    try {
+      f = new Intl.Collator(loc, { numeric }).compare;
+    } catch {
+      f = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+    }
+    COLL.set(k, f);
+  }
+  return f(a, b);
+};
+
 export const arCompare = (a: string, b: string) => {
   const x = arKey(a), y = arKey(b);
   return x < y ? -1 : x > y ? 1 : 0;
@@ -141,7 +158,7 @@ export function gradesOf(rows: RosterRow[]) {
   }
   return [...m.values()]
     .sort((a, b) => ordOf(a.gk) - ordOf(b.gk))
-    .map(g => ({ gk: g.gk, stage: g.stage, rooms: [...g.rooms.entries()].map(([rk, room]) => ({ rk, room })).sort((a, b) => a.room.localeCompare(b.room, 'ar')) }));
+    .map(g => ({ gk: g.gk, stage: g.stage, rooms: [...g.rooms.entries()].map(([rk, room]) => ({ rk, room })).sort((a, b) => lc(a.room, b.room)) }));
 }
 
 /** المجموعات حسب النطاق: شعبة / صف (كل شعبة وحدها) / المدرسة */
@@ -157,7 +174,7 @@ export function buildGroups(rows: RosterRow[], o: RosterOptions): Group[] {
   const groups = [...m.entries()].sort((a, b) => {
     const [ga, ra] = a[0].split('|');
     const [gb, rb] = b[0].split('|');
-    return ordOf(ga) - ordOf(gb) || a[1].room.localeCompare(b[1].room, 'ar') || ra.localeCompare(rb);
+    return ordOf(ga) - ordOf(gb) || lc(a[1].room, b[1].room) || lc(ra, rb, 'en');
   });
   return groups.map(([, g]) => ({ ...g, rows: g.rows.sort((a, b) => arCompare(studentName(a, true), studentName(b, true)) || a.id - b.id) }));
 }

@@ -4,7 +4,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 const K_SETTINGS = 'app_settings_v1';
 const RELOCK_MS = 3 * 60 * 1000;
@@ -93,7 +93,9 @@ export function AppLock({ children }: { children: ReactNode }) {
                 <Text style={st.btnT}>فتح</Text>
               </Pressable>
             </>
-          ) : null}
+          ) : (
+            <ActivityIndicator color="#fff" size="large" />
+          )}
         </View>
       ) : null}
     </View>

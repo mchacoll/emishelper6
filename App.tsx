@@ -34,7 +34,7 @@ import { archSelection, ArchiveScreen, type ArchiveState, type ArchPerson, PHOTO
 import { formsDocxBase64, formsHtml, type FormPerson } from './src/emisForms';
 import { missingFields, rawValue, STAFF_SECTIONS, withStatus, type Opts } from './src/emisFields';
 import { SheetPicker, type ToolKey, ToolsScreen } from './src/ToolsScreen';
-import { auditFromRows, buildGroups, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows, studentName } from './src/roster';
+import { auditFromRows, buildGroups, lc, needsLandscape, type RosterOptions, type RosterRow, rosterHtml, rosterXlsxBase64, statsFromRows, studentName } from './src/roster';
 import { RosterScreen, type RosterState } from './src/RosterScreen';
 import { type StatRow, StatsScreen, type StatsState, statsToRows } from './src/StatsScreen';
 import { type SiteStudent, TransferScreen, type TransferState } from './src/TransferScreen';
@@ -1298,9 +1298,7 @@ function Main() {
       .map(r => ({ id: Number(r.id), name: studentName(r, '4') || r.full || '', sub: [r.stage, r.room].filter(Boolean).join(' · '), tags: [], group: r.stage || 'بدون صف', room: r.room || 'بدون شعبة' }));
   // ترتيب الطلاب: الصف ثم الشعبة ثم الاسم
   const rosterOrder = (a: RosterRow, b: RosterRow) =>
-    String(a.gk || '').localeCompare(String(b.gk || ''), 'en', { numeric: true }) ||
-    String(a.rk || '').localeCompare(String(b.rk || ''), 'ar', { numeric: true }) ||
-    (studentName(a, '4') || a.full || '').localeCompare(studentName(b, '4') || b.full || '', 'ar');
+    lc(String(a.gk || ''), String(b.gk || ''), 'en', true) || lc(String(a.rk || ''), String(b.rk || ''), 'ar', true) || lc(studentName(a, '4') || a.full || '', studentName(b, '4') || b.full || '');
   // أي انتقال إلى الموقع أو EMIS (من أي مكان في التطبيق) يُخفي الرئيسية
   const firstActive = useRef(true);
   useEffect(() => {
@@ -1504,7 +1502,7 @@ function Main() {
       });
       if (fresh.length && !syncRef.current.running) saveEmisCacheSoon();
     }
-    const rows: PersonRow[] = r.rows.map(e => staffRow(e)).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+    const rows: PersonRow[] = r.rows.map(e => staffRow(e)).sort((a, b) => lc(a.name, b.name));
     setPeople(p => ({ ...p, loading: false, details: !!r.running, error: undefined, rows }));
     if (!r.running) {
       saveHome({ teachers: rows.filter(x => x.teacher).length, staff: rows.filter(x => !x.teacher).length });
@@ -2018,7 +2016,7 @@ function Main() {
           o.count++;
           m.set(key, o);
         }
-        const options = [...m.values()].sort((a, b) => a.ord - b.ord || a.label.localeCompare(b.label, 'ar'));
+        const options = [...m.values()].sort((a, b) => a.ord - b.ord || lc(a.label, b.label));
         setSheetPick({ kind, options, rows });
       },
     });
@@ -2802,6 +2800,8 @@ function Main() {
     return [...m].filter(([, r]) => r) as [number, Record<string, unknown>][];
   };
   const schoolStats = useMemo(() => {
+    // (v8.81) لا يُحسب إلا عند فتح صفحة الإحصاء (كان يُحسب عند كل فتح للتطبيق)
+    if (!statsOn) return { blocks: [] as StatBlock[], totals: [] as [string, number][], empty: true };
     const rows = (roster.rows || []).filter(r => !r.failed).sort(rosterOrder);
     const byStage = new Map<string, [number, number]>();
     const byRoom = new Map<string, number>();
@@ -2855,7 +2855,7 @@ function Main() {
       sex[t ? 0 : 1][1][female ? 1 : 0]++;
       addWho('sx|' + sex[t ? 0 : 1][0], { name: nm, sub: sp, s: female ? 1 : 0 });
     });
-    const W = (k: string) => (who.get(k) || []).sort((a, b) => (a.s || 0) - (b.s || 0) || a.name.localeCompare(b.name, 'ar'));
+    const W = (k: string) => (who.get(k) || []).sort((a, b) => (a.s || 0) - (b.s || 0) || lc(a.name, b.name));
     const blocks: StatBlock[] = [];
     if (rows.length) {
       blocks.push({ title: 'الطلاب حسب الصف', legend: ['ذكور', 'إناث'], bars: [...byStage].map(([label, v]) => ({ label, values: v, people: W('st|' + label) })) });

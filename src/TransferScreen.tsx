@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { lc } from './roster';
 
 import { colors, fonts, radius, ROW, themed } from './theme';
 import { Button, Icon, IconButton, T } from './ui';
@@ -37,7 +38,7 @@ export function TransferScreen(props: {
   const [grade, setGrade] = useState('');
   const [section, setSection] = useState('');
 
-  const grades = useMemo(() => [...new Set(st.list.map(s => s.grade).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar')), [st.list]);
+  const grades = useMemo(() => [...new Set(st.list.map(s => s.grade).filter(Boolean))].sort((a, b) => lc(a, b)), [st.list]);
   const sections = useMemo(() => [...new Set([...SECTIONS, ...st.list.map(s => s.section).filter(Boolean)])], [st.list]);
   const list = useMemo(() => {
     const qq = strip(q);

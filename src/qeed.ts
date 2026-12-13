@@ -8,7 +8,7 @@ import * as XLSX from 'xlsx';
 import { base64, utf8, x } from './docx';
 import { acYearAr } from './official';
 import { QEED_LOGO_B64, QEED_LOGO_NAME, QEED_LOGO_REL, QEED_PAGE, QEED_PARTS } from './qeed.generated';
-import { arCompare, arKey, type NameMode, type RosterRow, studentName } from './roster';
+import { arCompare, arKey, lc, type NameMode, type RosterRow, studentName } from './roster';
 
 export type QeedEntry = { name: string; qeed: string; room: string };
 export type QeedVariant = 'azadi' | 'generic';
@@ -139,7 +139,7 @@ export function orderGrade(rows: RosterRow[]) {
   return rows
     .filter(r => !r.failed)
     .slice()
-    .sort((a, b) => a.room.localeCompare(b.room, 'ar') || arCompare(emis4(a), emis4(b)));
+    .sort((a, b) => lc(a.room, b.room) || arCompare(emis4(a), emis4(b)));
 }
 
 export function reportText(rep: QeedReport, title: string) {
