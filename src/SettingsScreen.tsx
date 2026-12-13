@@ -3,6 +3,7 @@ import { Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { normalizedSchools, normUrl, type SchoolRule, type Settings } from './settings';
+import { authenticate, lockUnavailable } from './AppLock';
 import { CHANGELOG } from './changelog';
 import { NameModePicker } from './NameModePicker';
 import type { NameMode } from './roster';
@@ -91,6 +92,25 @@ export function SettingsScreen(props: {
           <SectionTitle>الاستمارات والكشوف</SectionTitle>
           <Card style={{ padding: 12 }}>
             <NameModePicker value={props.nameMode} onChange={props.onNameMode} />
+          </Card>
+
+          <SectionTitle>الأمان</SectionTitle>
+          <Card>
+            <SettingRow
+              icon="fingerprint"
+              title="قفل البصمة"
+              subtitle="يطلب البصمة أو رمز قفل الهاتف عند فتح التطبيق، وعند الرجوع إليه بعد 3 دقائق. يُفعَّل بعد «حفظ»."
+              value={!!d.lock}
+              onChange={async v => {
+                if (v) {
+                  const why = await lockUnavailable();
+                  if (why) return Alert.alert('قفل البصمة', why);
+                  if (!(await authenticate('تأكيد تشغيل قفل البصمة'))) return;
+                }
+                set('lock', v);
+              }}
+              last
+            />
           </Card>
 
           <SectionTitle>طريقة العمل</SectionTitle>

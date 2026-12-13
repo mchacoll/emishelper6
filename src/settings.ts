@@ -24,6 +24,7 @@ export type Settings = {
   schoolsV2?: boolean; // (v8.25) أُضيفت مدرسة التوحيد (حسب الاستمارة) مرة واحدة
   theme: 'auto' | 'light' | 'dark'; // (v8.24) المظهر: حسب الهاتف / نهاري / ليلي
   nameMode?: '3' | '4' | '4s'; // (v8.52) اسم الطالب في الاستمارات والكشوف: ثلاثي / رباعي / رباعي مع اللقب
+  lock?: boolean; // (v8.72) قفل البصمة عند فتح التطبيق
   owner: boolean; // (v8.21) وضع المالك: نوافذ التحديث وزر «التحقق من التحديث» تظهر في هذا الهاتف فقط
 };
 
@@ -62,5 +63,6 @@ export function normalizedSchools(list: SchoolRule[] | undefined): SchoolRule[] 
 export const normUrl = (u: string) => {
   const t = u.trim();
   if (!t) return t;
-  return /^https?:\/\//i.test(t) ? t : 'https://' + t;
+  // (v8.72) HTTPS فقط: أي رابط http يتحول إلى https
+  return /^https:\/\//i.test(t) ? t : 'https://' + t.replace(/^http:\/\//i, '');
 };

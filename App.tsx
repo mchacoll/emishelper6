@@ -11,6 +11,7 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ActivityIndicator, Alert, AppState, BackHandler, Pressable, Share, StyleSheet, ToastAndroid, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { installGlobalHandler, SafeBoundary } from './src/SafeBoundary';
+import { AppLock } from './src/AppLock';
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 
 import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/AuditScreen';
@@ -118,7 +119,9 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SafeBoundary>
-        <Main />
+        <AppLock>
+          <Main />
+        </AppLock>
       </SafeBoundary>
     </SafeAreaProvider>
   );

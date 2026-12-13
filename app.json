@@ -2,7 +2,7 @@
   "expo": {
     "name": "بوابة EMIS",
     "slug": "emishelper",
-    "version": "8.71.0",
+    "version": "8.72.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -40,7 +40,9 @@
           }
         }
       ],
-      "./plugins/withAbiSplits"
+      "./plugins/withAbiSplits",
+      "expo-local-authentication",
+      "./plugins/withReleaseSigning"
     ]
   }
 }
