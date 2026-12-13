@@ -12,6 +12,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { installGlobalHandler, SafeBoundary } from './src/SafeBoundary';
 import { AppLock } from './src/AppLock';
 import { type QueueItem, QueueSheet } from './src/QueueSheet';
+import { type TrData, type TrState, trCounts, TransfersScreen } from './src/TransfersScreen';
 import AsyncStorage, { open as vaultOpen, seal as vaultSeal, warmVault } from './src/vault';
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 
@@ -71,7 +72,7 @@ const K_SETTINGS = 'app_settings_v1';
 const K_STORE = 'gm_store_v1';
 /* (v8.65) نتائج EMIS التي يستلمها التطبيق مرة واحدة (سجلات كاملة، صور، قوائم): لا تُحفظ في مخزن السكربت
    — كان حفظها يكتب ميغابايتات في الهاتف مع كل رسالة ويُحمَّل في الصفحتين عند الفتح فيُبطئ المزامنة والحفظ */
-const APP_RESULT = new Set(['emis_add_v1', 'emis_save_v1', 'emis_arch_v1', 'emis_syncrec_v1', 'emis_menu_v1', 'emis_att_v1', 'emis_one_v1', 'emis_staff_v1', 'emis_rec_v1', 'emis_cache_v1', 'emis_roster_v1', 'emis_stats_v1', 'emis_move_v1', 'emis_place_v1', 'emis_fix_v1', 'emis_existing_v1', 'emis_audit_v1', 'emis_site_students_v1', 'emis_site_places_v1', 'emis_compare_v1', 'emis_markmany_v1']);
+const APP_RESULT = new Set(['emis_add_v1', 'emis_save_v1', 'emis_arch_v1', 'emis_syncrec_v1', 'emis_menu_v1', 'emis_att_v1', 'emis_one_v1', 'emis_staff_v1', 'emis_rec_v1', 'emis_cache_v1', 'emis_roster_v1', 'emis_stats_v1', 'emis_move_v1', 'emis_place_v1', 'emis_fix_v1', 'emis_existing_v1', 'emis_audit_v1', 'emis_site_students_v1', 'emis_site_places_v1', 'emis_compare_v1', 'emis_markmany_v1', 'emis_transfers_v1']);
 const K_DONE_APP = 'app_done_keys_v1'; // الطلاب الذين سُجّلوا في EMIS (للتنبيه من التكرار)
 const K_EXCEL_APP = 'app_excel_v1';
 const K_OPS_APP = 'app_ops_v1'; // سجل العمليات
@@ -98,6 +99,8 @@ const K_ATT_CLASSES = 'app_att_classes_v1'; // (v8.63) الصفوف والشعب
 const K_SNAP = 'app_sync_snap_v1'; // (v8.63) لقطة المزامنة السابقة للمقارنة (داخل الهاتف فقط)
 const K_DIFF = 'app_sync_diff_v1'; // (v8.63) التغييرات منذ المزامنة السابقة // (v8.59) ألوان استمارات الأرشفة
 const K_HOME_APP = 'app_home_counts_v1'; // (v8.58) أرقام الصفحة الرئيسية (أعداد فقط)
+const K_TRANSFERS = 'app_transfers_v1'; // (v8.78) الوارد والصادر (آخر قراءة)
+const K_TR_SEEN = 'app_transfers_seen_v1'; // من نُبِّه عنه سابقاً
 const K_QUEUE = 'app_send_queue_v1'; // (v8.77) طابور الإرسال إلى EMIS (مشفّر في الهاتف)
 const K_CACHE_APP = 'emis_cache_app_v1'; // (v8.34) نسخة بيانات EMIS لكل مدرسة في الهاتف
 const CACHE_MAX_AGE = 6 * 3600 * 1000;
@@ -231,10 +234,11 @@ function Main() {
   const setAtt = (f: (a: AttState) => AttState) => setAttState(a => (attRef.current = f(a)));
   const [today, setToday] = useState<{ date: string; loading?: boolean; rooms: { taken?: boolean; absent?: number; error?: boolean }[] } | null>(null);
   const [statsOn, setStatsOn] = useState(false);
+  const [tr, setTr] = useState<TrState>({ visible: false, loading: false, tab: 'in' });
   const [statsBusy, setStatsBusy] = useState(false);
   const [diff, setDiff] = useState<SyncDiff | null>(null);
   const menuTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' | 'services' | 'attendance' | 'stats' = showSettings
+  const page: 'web' | 'tools' | 'settings' | 'people' | 'home' | 'archive' | 'services' | 'attendance' | 'stats' | 'transfers' = showSettings
     ? 'settings'
     : arch.visible
       ? 'archive'
@@ -246,6 +250,8 @@ function Main() {
             ? 'attendance'
             : statsOn
               ? 'stats'
+              : tr.visible
+                ? 'transfers'
           : showTools
             ? 'tools'
             : showHome
@@ -982,6 +988,7 @@ function Main() {
             if (m.k === K_EXIST) return void (str && onEmisList(str));
             if (m.k === 'emis_rec_v1') return void (str && onRec(str));
             if (m.k === 'emis_staff_v1') return void (str && onStaff(str));
+            if (m.k === 'emis_transfers_v1') return void (str && onTransfers(str));
             if (m.k === 'emis_one_v1') return void (str && onOne(str));
             if (m.k === 'emis_save_v1') return void (str && onSaveResult(str));
             if (m.k === 'emis_add_v1') return void (str && onAddResult(str));
@@ -1030,10 +1037,11 @@ function Main() {
           return true;
         }
         if (pageRef.current === 'home') return false;
-        if (pageRef.current === 'attendance' || pageRef.current === 'stats') {
+        if (pageRef.current === 'attendance' || pageRef.current === 'stats' || pageRef.current === 'transfers') {
           const close = () => {
             setAtt(a => ({ ...a, visible: false }));
             setStatsOn(false);
+            setTr(t => ({ ...t, visible: false }));
             setShowHome(true);
           };
           if (pageRef.current === 'attendance') attGuard(close);
@@ -1540,6 +1548,7 @@ function Main() {
     saveHome({ syncedAt: Date.now() });
     saveEmisCache();
     if (!syncQuiet.current) toast('تمت المزامنة من EMIS');
+    setTimeout(() => loadTransfers(), 1500); // (v8.78) الوارد والصادر بعد كل مزامنة
     if (attRef.current.stages.length) loadToday(true);
     else attLoadClasses();
   };
@@ -1750,6 +1759,61 @@ function Main() {
     setPeople(p => (p.one && p.one.id === one.id ? { ...p, one: { ...p.one, saving: false, saveError: undefined, savedAt: Date.now(), data, image: image || p.one.image } } : p));
     toast('حُفظ — يُرسل إلى EMIS في الخلفية');
   };
+  /* ===================== (v8.78) الوارد والصادر ===================== */
+  const goHomeRef = useRef<(k: HomeKey | 'home') => void>(() => {});
+  const trSeen = useRef<Set<string>>(new Set());
+  const trTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    AsyncStorage.multiGet([K_TRANSFERS, K_TR_SEEN])
+      .then(([[, d], [, sn]]) => {
+        if (sn) trSeen.current = new Set(JSON.parse(sn) || []);
+        if (d) setTr(t => (t.data ? t : { ...t, data: JSON.parse(d) }));
+      })
+      .catch(() => {});
+  }, []);
+  const loadTransfers = () => {
+    setTr(t => ({ ...t, loading: true, error: undefined }));
+    if (trTimer.current) clearTimeout(trTimer.current);
+    trTimer.current = setTimeout(() => setTr(t => (t.loading ? { ...t, loading: false, error: 'EMIS لا يرد — سجّل الدخول ثم اضغط تحديث' } : t)), 60000);
+    whereThen(id => {
+      if (id <= 0) {
+        if (trTimer.current) clearTimeout(trTimer.current);
+        return setTr(t => ({ ...t, loading: false, error: id === 0 ? 'افتح المدرسة في EMIS ثم اضغط تحديث' : 'EMIS لا يرد — سجّل الدخول ثم اضغط تحديث' }));
+      }
+      emisRef.current?.injectJavaScript('window.__emisTransfers&&window.__emisTransfers();true;');
+    });
+  };
+  const onTransfers = (raw: string) => {
+    let r: { ok?: boolean; error?: string; t?: number; school?: string; students?: TrData['students']; staff?: TrData['staff']; errors?: string[] };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (trTimer.current) clearTimeout(trTimer.current);
+    if (!r.ok || !r.students || !r.staff) return setTr(t => ({ ...t, loading: false, error: r.error || 'تعذّرت القراءة' }));
+    const data: TrData = { t: r.t || Date.now(), school: r.school, students: r.students, staff: r.staff, errors: r.errors };
+    setTr(t => ({ ...t, loading: false, error: undefined, data }));
+    AsyncStorage.setItem(K_TRANSFERS, JSON.stringify(data)).catch(() => {});
+    // تنبيه: من وصل جديداً (طالب أو معلم/موظف) ولم يُنبَّه عنه من قبل
+    const fresh = [
+      ...data.students.in.filter(x => x.pending && !trSeen.current.has('s' + x.id)).map(x => ({ k: 's' + x.id, line: `🎒 طالب: ${x.name}${x.from ? ` — من ${x.from}` : ''}` })),
+      ...data.staff.in.filter(x => x.pending && !trSeen.current.has('e' + x.id)).map(x => ({ k: 'e' + x.id, line: `👤 معلم/موظف: ${x.name}${x.from ? ` — من ${x.from}` : ''}` })),
+    ];
+    if (fresh.length) {
+      fresh.forEach(x => trSeen.current.add(x.k));
+      AsyncStorage.setItem(K_TR_SEEN, JSON.stringify([...trSeen.current].slice(-500))).catch(() => {});
+      Alert.alert(
+        fresh.length === 1 ? '📥 وصلك نقل جديد' : `📥 وصلك ${fresh.length} نقل جديد`,
+        `${fresh.slice(0, 6).map(x => x.line).join('\n')}${fresh.length > 6 ? `\n+${fresh.length - 6} آخرون` : ''}\n\nبانتظار قبولك في EMIS.`,
+        [
+          { text: 'لاحقاً', style: 'cancel' },
+          { text: 'عرض الوارد', onPress: () => goHomeRef.current('transfersIn') },
+        ],
+      );
+    }
+  };
+
   /* ===================== (v8.77) طابور الإرسال ===================== */
   const [queue, setQueueState] = useState<QueueItem[]>([]);
   const queueRef = useRef<QueueItem[]>([]);
@@ -2941,6 +3005,7 @@ function Main() {
       setServices(x => (x.visible ? { ...x, visible: false } : x));
       setAtt(a => (a.visible ? { ...a, visible: false } : a));
       setStatsOn(false);
+      setTr(t => (t.visible ? { ...t, visible: false } : t));
     };
     if (k === 'settings') return setShowSettings(true);
     hideAll();
@@ -2959,6 +3024,10 @@ function Main() {
     if (k === 'services') return openServices();
     if (k === 'attendance') return openAttendance();
     if (k === 'stats') return setStatsOn(true);
+    if (k === 'transfersIn' || k === 'transfersOut') {
+      setTr(t => ({ ...t, visible: true, tab: k === 'transfersIn' ? 'in' : 'out' }));
+      return loadTransfers();
+    }
     if (k === 'cards') {
       setArch(a => ({ ...a, kind: 'students', doc: 'cards', scope: a.kind === 'students' ? a.scope : 'room' }));
       return openArchive();
@@ -2972,6 +3041,7 @@ function Main() {
     }
     setActive(k === 'emis' ? 'emis' : 'site');
   };
+  goHomeRef.current = goHome;
 
   const renderPane = (p: Pane) => {
     const url = normUrl(p === 'site' ? settings.siteUrl : settings.emisUrl);
@@ -3079,7 +3149,7 @@ function Main() {
         {/* (v8.51) صفحتا الأدوات والإعدادات داخل التطبيق (فوق الصفحات، تحت الشريط السفلي) */}
         {showHome ? (
           <View style={[styles.stacked, { zIndex: 19, elevation: 19, backgroundColor: colors.bg }]}>
-            <HomeScreen queue={{ n: queue.length, err: queue.filter(x => x.st === 'err').length }} onQueue={() => setQueueOpen(true)} school={roster.school} counts={homeCounts} grades={homeGrades} emisOk={emisOk} sync={sync} onSync={syncAll} updateBadge={!!pendingUpdate} onGo={goHome} />
+            <HomeScreen transfers={trCounts(tr.data)} queue={{ n: queue.length, err: queue.filter(x => x.st === 'err').length }} onQueue={() => setQueueOpen(true)} school={roster.school} counts={homeCounts} grades={homeGrades} emisOk={emisOk} sync={sync} onSync={syncAll} updateBadge={!!pendingUpdate} onGo={goHome} />
           </View>
         ) : null}
         {showTools ? (
@@ -3120,6 +3190,11 @@ function Main() {
               onLoadRecord={attLoadRecord}
               onLetter={attLetters}
             />
+          </View>
+        ) : null}
+        {tr.visible ? (
+          <View style={[styles.stacked, { zIndex: 20.5, elevation: 20.5, backgroundColor: colors.bg }]}>
+            <TransfersScreen st={tr} onBack={() => goHome('home')} onRefresh={loadTransfers} onTab={t => setTr(x => ({ ...x, tab: t }))} onOpenEmis={() => goHome('emis')} />
           </View>
         ) : null}
         {statsOn ? (

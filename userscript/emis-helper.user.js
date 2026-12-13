@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.75.0
+// @version      8.78.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3893,6 +3893,68 @@
     window.__emisCacheSmart = seed => { rosterApi('emis_cache_v1', false, seed, true); return true; };
     // (v8.34) أي مدرسة مفتوحة الآن في EMIS (0 = ليست صفحة «إدارة الطلاب» لمدرسة)
     window.__emisWhere = () => { const m = emisToken() ? schoolMatch() : null; gmSet('emis_where_v1', JSON.stringify({ schoolId: m ? +m[1] : 0, t: Date.now() })); return true; };
+
+    /* (v8.78) الوارد والصادر: طلبات نقل الطلاب والموظفين من EMIS (قراءة فقط) — كما في صفحات النقل في EMIS نفسها */
+    const PENDING_TR = ['pending', 'pendingbysourcegdo', 'pendingbytargetgdo', 'aprrovedbysourcegdo', 'قيدالمراجعة', 'قيدالمراجعةمنالمدیریةالاصل', 'قيدالمراجعةمنالمدیریةالهدف', 'مقبولمنالمدیریةالاصل'];
+    const trPending = st => PENDING_TR.includes(String(st || '').trim().toLowerCase().replace(/\s+/g, ''));
+    window.__emisTransfers = () => {
+      (async () => {
+        const out = o => gmSet('emis_transfers_v1', JSON.stringify({ ...o, t: Date.now() }));
+        try {
+          const m = schoolMatch();
+          if (!m) throw new Error('افتح المدرسة في EMIS أولاً');
+          const sid = m[1];
+          let school = '';
+          try { const en = unwrap(await emisApi('/ministryentity/getministryentityinformation/' + sid)); school = clean(String((en && en.name) || '')); } catch { /* ignore */ }
+          const errors = [];
+          const pages = async (path, extra) => {
+            const all = [];
+            for (let page = 1; page <= 5; page++) {
+              const q = new URLSearchParams({ page: String(page), rowsPerPage: '100', entityId: sid, ...(extra || {}) });
+              const j = await emisApi(path + (path.includes('?') ? '&' : '?') + q);
+              const data = (j && j.data) || [];
+              all.push(...data);
+              const total = j && j.meta && j.meta.totalCount;
+              if (!data.length || (total ? page * 100 >= total : data.length < 100)) break;
+            }
+            return all;
+          };
+          const safe = async (label, fn) => { try { return await fn(); } catch (e) { errors.push(label + ': ' + ((e && e.message) || e)); return []; } };
+          const norm = x => clean(String(x || '')).replace(/\s+/g, ' ');
+          const sameSchool = name => !!school && !!name && (norm(name) === norm(school) || norm(name).includes(norm(school)) || norm(school).includes(norm(name)));
+          const item = (x, staff) => ({
+            id: x.id, name: clean(String((staff ? x.employeeFullName : x.studentFullName) || x.fullName || '')),
+            from: clean(String(x.fromEntity || x.fromSchool || '')), to: clean(String(x.toEntity || x.toSchool || '')),
+            status: clean(String(x.status || '')), pending: trPending(x.status), date: String(x.date || x.createdAt || '').slice(0, 10),
+            type: clean(String(x.transferType || x.transferDestinationType || '')), reason: clean(String(x.rejectionReason || '')),
+          });
+          // الطلاب: طلبات النقل الواردة للمدرسة + نقل المدرسة (الصادر)، والاتجاه حسب اسم المدرسة
+          const sReq = await safe('طلبات نقل الطلاب', () => pages('/studentTransfer/getstudenttransferrequests'));
+          const sAll = await safe('نقل الطلاب', () => pages('/studentTransfer/getstudenttransfers'));
+          const seen = new Set();
+          const sIn = [], sOut = [];
+          for (const x of [...sReq, ...sAll]) {
+            if (!x || x.id == null || seen.has(x.id)) continue;
+            seen.add(x.id);
+            const it = item(x, false);
+            const incoming = sameSchool(it.to) || (!sameSchool(it.from) && sReq.includes(x));
+            (incoming ? sIn : sOut).push(it);
+          }
+          // الموظفون والمعلمون: الوارد والصادر (داخل المديرية وخارجها)
+          const eIn = [], eOut = [];
+          for (const tt of ['internal', 'external']) {
+            (await safe('نقل الموظفين الوارد', () => pages('/employeeTransfer/getIncomingPendingEmployeeTransferRequests/' + tt))).forEach(x => x && eIn.push(item(x, true)));
+            (await safe('نقل الموظفين الصادر', () => pages('/employeeTransfer/getGDOOutgoingPendingEmployeeTransferRequests/' + tt))).forEach(x => x && eOut.push(item(x, true)));
+          }
+          const uniq = a => { const k = new Set(); return a.filter(x => (k.has(x.id) ? false : (k.add(x.id), true))); };
+          const byDate = (a, b) => (b.pending - a.pending) || String(b.date).localeCompare(String(a.date));
+          out({ ok: true, school, students: { in: uniq(sIn).sort(byDate), out: uniq(sOut).sort(byDate) }, staff: { in: uniq(eIn).sort(byDate), out: uniq(eOut).sort(byDate) }, errors });
+        } catch (e) {
+          out({ ok: false, error: (e && e.message) || String(e) });
+        }
+      })();
+      return true;
+    };
 
     /* (v8.56) الموظفون وملفات الطلاب (عرض فقط): القراءة من EMIS والنتيجة تبقى في الهاتف */
     window.__emisStaffList = known => {

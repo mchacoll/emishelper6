@@ -5,7 +5,7 @@ import { colors, ROW, themed } from './theme';
 import { Icon, type IconName, T } from './ui';
 
 export type HomeCounts = { students?: number; teachers?: number; staff?: number; syncedAt?: number };
-export type HomeKey = 'students' | 'teachers' | 'staff' | 'emis' | 'site' | 'tools' | 'settings' | 'archive' | 'services' | 'attendance' | 'stats' | 'cards';
+export type HomeKey = 'students' | 'teachers' | 'staff' | 'emis' | 'site' | 'tools' | 'settings' | 'archive' | 'services' | 'attendance' | 'stats' | 'cards' | 'transfersIn' | 'transfersOut';
 /** (v8.63) ملخص غياب اليوم */
 export type TodayAtt = { date: string; loading?: boolean; rooms: { taken?: boolean; absent?: number; error?: boolean }[] };
 export type SyncStep = 'wait' | 'run' | 'ok' | 'err';
@@ -35,12 +35,16 @@ export function HomeScreen(props: {
   today?: TodayAtt | null;
   onGo: (k: HomeKey) => void;
   queue?: { n: number; err: number };
+  transfers?: { inS: number; inE: number; outS: number; outE: number };
   onQueue?: () => void;
 }) {
   const c = props.counts;
   const n = (v?: number) => (v == null ? '—' : String(v));
   const max = Math.max(1, ...props.grades.map(g => g.n));
   const s = props.sync;
+  const tf = props.transfers;
+  const tIn = tf ? tf.inS + tf.inE : 0;
+  const tOut = tf ? tf.outS + tf.outE : 0;
   const step = (it: SyncItem) => (
     <View key={it.key} style={styles.step}>
       {it.st === 'run' ? <ActivityIndicator size="small" color="#fff" /> : <Icon name={it.st === 'ok' ? 'check-circle' : it.st === 'err' ? 'alert-circle' : 'clock-outline'} size={15} color="#fff" />}
@@ -127,6 +131,15 @@ export function HomeScreen(props: {
         <Tile small icon="card-account-details" color={colors.blue} soft={colors.blueSoft} title="البطاقات" sub="المدرسية" onPress={() => props.onGo('cards')} />
       </View>
 
+      {/* (v8.78) الوارد والصادر: نقل الطلاب والمعلمين والموظفين */}
+      <T bold style={styles.secT}>
+        النقل
+      </T>
+      <View style={styles.grid}>
+        <Tile icon="inbox-arrow-down" color={colors.green} soft={colors.greenSoft} title="الوارد" sub={tIn ? `${tIn} بانتظار قبولك` : 'طلاب ومعلمون'} badge={tIn} onPress={() => props.onGo('transfersIn')} />
+        <Tile icon="inbox-arrow-up" color={colors.orange} soft={colors.orangeSoft} title="الصادر" sub={tOut ? `${tOut} بانتظار السحب` : 'طلاب ومعلمون'} badge={tOut} onPress={() => props.onGo('transfersOut')} />
+      </View>
+
       <T bold style={styles.secT}>
         الطلاب والكادر
       </T>
@@ -173,12 +186,19 @@ function Count(props: { n: string; label: string; color: string }) {
   );
 }
 
-function Tile(props: { icon: IconName; color: string; soft: string; title: string; sub?: string; small?: boolean; onPress: () => void }) {
+function Tile(props: { icon: IconName; color: string; soft: string; title: string; sub?: string; small?: boolean; badge?: number; onPress: () => void }) {
   const sm = props.small;
   return (
     <Pressable onPress={props.onPress} style={({ pressed }) => [styles.tile, sm && styles.tileSm, pressed && { transform: [{ scale: 0.97 }] }]}>
       <View style={[styles.sq, sm && styles.sqSm, { backgroundColor: props.soft }]}>
         <Icon name={props.icon} size={sm ? 22 : 26} color={props.color} />
+        {props.badge ? (
+          <View style={styles.tBadge}>
+            <T bold style={{ color: '#fff', fontSize: 11 }}>
+              {props.badge}
+            </T>
+          </View>
+        ) : null}
       </View>
       <T bold style={{ fontSize: sm ? 12.5 : 13.5, color: colors.text }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
         {props.title}
@@ -223,6 +243,7 @@ const styles = themed(() =>
     dot: { position: 'absolute', top: 8, right: 8, width: 9, height: 9, borderRadius: 5, backgroundColor: '#FF7A59', borderWidth: 1.5, borderColor: '#fff' },
     conn: { flexDirection: ROW, alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 },
     connDot: { width: 7, height: 7, borderRadius: 4 },
+    tBadge: { position: 'absolute', top: -6, right: -8, minWidth: 20, height: 20, borderRadius: 10, backgroundColor: colors.red, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, borderWidth: 2, borderColor: colors.card },
     queue: { flexDirection: ROW, alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 12, backgroundColor: colors.card, borderRadius: 14, borderWidth: 1, borderColor: colors.navySoft, paddingHorizontal: 12, paddingVertical: 11, zIndex: 2 },
     syncBtn: { flexDirection: ROW, alignItems: 'center', gap: 5, backgroundColor: '#fff', borderRadius: 13, paddingHorizontal: 13, paddingVertical: 8 },
     step: { flexDirection: ROW, alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 },
