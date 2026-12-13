@@ -31,21 +31,35 @@ function generalSheet(names: string[], school: string, grade: string, section: s
   const sz = names.reduce((m, n) => Math.min(m, fit(n, NAME_W.gen, BASE.gen)), BASE.gen);
   const schoolSz = Math.max(20, Math.min(32, Math.floor(4100 / (Math.max(1, [...school].length) * 4.6))));
   const schoolRun = `<w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" /><w:b /><w:bCs /><w:sz w:val="${schoolSz}" /><w:szCs w:val="${schoolSz}" /><w:rtl /></w:rPr><w:t xml:space="preserve">${x(school)}</w:t></w:r>`;
+  // (v8.79) في الفقرات العربية يعكس Word «right» إلى اليسار: «left» = يمين الصفحة فعلاً.
+  // فتصير «إدارة / مدرسة» ملاصقة لليمين، و«الصف / الشعبة» إلى يمين خانتها (أقرب للوسط ومرتبة)
   const head = T.head
+    .replace(/<w:jc w:val="right" \/>/g, '<w:jc w:val="left" />')
     .replace('{{SCHOOLRUN}}', school ? schoolRun : '')
     .replace('{{GRADE}}', x(grade))
     .replace('{{SECTION}}', x(section))
     .replace('{{Y1}}', String(y1))
     .replace('{{Y2}}', String(y2));
-  const foot = T.foot.replace('{{COUNT}}', String(names.length));
+  // (v8.79) سطر التواقيع كان مسافات فيلتف إلى سطر ثانٍ ويُسقط الصفحة الثانية: صار جدولاً بلا حدود بخانتين
+  const sigIdx = T.foot.lastIndexOf('<w:p>', T.foot.indexOf('مرشدة الصف'));
+  const sigCell = (t: string) =>
+    `<w:tc><w:tcPr><w:tcW w:w="5625" w:type="dxa" /><w:tcBorders><w:top w:val="nil" /><w:left w:val="nil" /><w:bottom w:val="nil" /><w:right w:val="nil" /></w:tcBorders></w:tcPr><w:p><w:pPr><w:bidi /><w:spacing w:after="0" w:line="240" w:lineRule="auto" /><w:jc w:val="center" /></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" /><w:b /><w:bCs /><w:sz w:val="30" /><w:szCs w:val="30" /><w:rtl /></w:rPr><w:t>${t}</w:t></w:r></w:p></w:tc>`;
+  const sig = `<w:tbl><w:tblPr><w:bidiVisual /><w:tblW w:w="11250" w:type="dxa" /><w:tblInd w:w="108" w:type="dxa" /><w:tblBorders><w:top w:val="nil" /><w:left w:val="nil" /><w:bottom w:val="nil" /><w:right w:val="nil" /><w:insideH w:val="nil" /><w:insideV w:val="nil" /></w:tblBorders><w:tblLayout w:type="fixed" /></w:tblPr><w:tblGrid><w:gridCol w:w="5625" /><w:gridCol w:w="5625" /></w:tblGrid><w:tr>${sigCell('مرشدة الصف')}${sigCell('المدير')}</w:tr></w:tbl><w:p><w:pPr><w:spacing w:after="0" w:line="20" w:lineRule="exact" /></w:pPr></w:p>`;
+  const foot = (sigIdx > 0 ? T.foot.slice(0, sigIdx) + sig : T.foot).replace('{{COUNT}}', String(names.length));
+  // (v8.79) صف أقصر قليلاً، وعدد الصفوف حسب التلاميذ (مع 3 فارغة للإضافة) — فتبقى القائمة صفحة واحدة
+  const per = Math.min(T.perPage, Math.max(names.length + 3, 18));
+  const shrink = (r: string) => r.replace('<w:trHeight w:val="442" />', '<w:trHeight w:val="410" />');
+  const ROW = shrink(T.row);
+  const LAST = shrink(T.last);
   const pages = Math.max(1, Math.ceil(names.length / T.perPage));
   let body = '';
   for (let p = 0; p < pages; p++) {
     let rowsXml = '';
-    for (let i = 0; i < T.perPage; i++) {
+    const n0 = pages > 1 ? T.perPage : per;
+    for (let i = 0; i < n0; i++) {
       const k = p * T.perPage + i;
       const n = names[k];
-      rowsXml += (i === T.perPage - 1 ? T.last : T.row).replace('{{RN}}', n ? String(k + 1) : '').replace('{{N}}', nameRun(n || '', sz));
+      rowsXml += (i === n0 - 1 ? LAST : ROW).replace('{{RN}}', n ? String(k + 1) : '').replace('{{N}}', nameRun(n || '', sz));
     }
     // صفحة جديدة لكل مجموعة (فقرة صغيرة جداً حتى لا تزيد طول الصفحة)
     if (p > 0) body += '<w:p><w:pPr><w:pageBreakBefore /><w:spacing w:after="0" w:line="20" w:lineRule="exact" /></w:pPr></w:p>';
