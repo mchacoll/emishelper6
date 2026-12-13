@@ -101,46 +101,17 @@ export function HomeScreen(props: {
         <Count n={n(c.staff)} label="موظف" color={colors.green} />
       </View>
 
-      {/* (v8.63) غياب اليوم */}
-      {props.today && props.today.rooms.length ? (
-        <Pressable onPress={() => props.onGo('attendance')} style={({ pressed }) => [styles.today, pressed && { opacity: 0.9 }]}>
-          <View style={{ flexDirection: ROW, alignItems: 'center', gap: 10 }}>
-            <View style={[styles.ic, { backgroundColor: colors.redSoft }]}>
-              <Icon name="calendar-check" size={21} color={colors.red} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <T bold style={{ fontSize: 14.5, color: colors.text }}>
-                غياب اليوم
-              </T>
-              <T style={{ fontSize: 12, color: colors.muted }}>
-                أُخذ في {props.today.rooms.filter(r => r.taken).length} من {props.today.rooms.length} شعبة
-              </T>
-            </View>
-            {props.today.loading ? <ActivityIndicator size="small" color={colors.navy} /> : null}
-            <View style={{ alignItems: 'center' }}>
-              <T bold style={{ fontSize: 22, color: colors.red }}>
-                {props.today.rooms.reduce((a, r) => a + (r.absent || 0), 0)}
-              </T>
-              <T style={{ fontSize: 10.5, color: colors.muted }}>غائب</T>
-            </View>
-          </View>
-          <View style={styles.tTrack}>
-            <View style={[styles.tFill, { width: `${Math.round((props.today.rooms.filter(r => r.taken).length * 100) / props.today.rooms.length)}%` }]} />
-          </View>
-        </Pressable>
-      ) : null}
-
-      {/* (v8.62) كل صفحات EMIS بمكان واحد */}
-      <Pressable onPress={() => props.onGo('services')} style={({ pressed }) => [styles.svc, pressed && { opacity: 0.9 }]}>
+      {/* (v8.64) الأدوات مكان «خدمات EMIS» */}
+      <Pressable onPress={() => props.onGo('tools')} style={({ pressed }) => [styles.svc, pressed && { opacity: 0.9 }]}>
         <View style={styles.svcIc}>
-          <Icon name="view-grid-plus" size={26} color="#fff" />
+          <Icon name="toolbox" size={26} color="#fff" />
         </View>
         <View style={{ flex: 1 }}>
           <T bold style={{ color: '#fff', fontSize: 16 }}>
-            خدمات EMIS
+            الأدوات
           </T>
           <T style={{ color: 'rgba(255,255,255,0.85)', fontSize: 12 }} numberOfLines={1}>
-            الغيابات · الانتقالات · التقارير · الدرجات · البطاقة المدرسية…
+            السجلات والكشوف والإحصاء
           </T>
         </View>
         <Icon name="chevron-left" size={22} color="#fff" />
@@ -153,26 +124,13 @@ export function HomeScreen(props: {
         <Tile icon="school" color={colors.navy} soft={colors.indigoSoft} title="الطلاب" sub={props.grades.length ? `${props.grades.length} صفوف` : 'الصفوف والشعب'} onPress={() => props.onGo('students')} />
         <Tile icon="account-tie" color={colors.gold} soft={colors.goldSoft} title="المعلمون" sub={c.teachers != null ? `${c.teachers} معلماً` : 'الكادر التدريسي'} onPress={() => props.onGo('teachers')} />
         <Tile icon="badge-account-horizontal" color={colors.green} soft={colors.greenSoft} title="الموظفون" sub={c.staff != null ? `${c.staff} موظفاً` : 'الإداريون'} onPress={() => props.onGo('staff')} />
+        <Tile icon="archive-arrow-down" color={colors.orange} soft={colors.orangeSoft} title="الأرشفة" sub="PDF · Word" onPress={() => props.onGo('archive')} />
+        <Tile icon="bank" color={colors.navy} soft={colors.indigoSoft} title="EMIS" sub="النظام الرسمي" onPress={() => props.onGo('emis')} />
+        <Tile icon="web" color={colors.pink} soft={colors.pinkSoft} title="موقع الاستمارات" sub="الطلاب" onPress={() => props.onGo('site')} />
         <Tile icon="calendar-check" color={colors.red} soft={colors.redSoft} title="الغياب" sub="إدخال · إنذارات" onPress={() => props.onGo('attendance')} />
         <Tile icon="chart-box" color={colors.purple} soft={colors.purpleSoft} title="الإحصاء" sub="والتغييرات" onPress={() => props.onGo('stats')} />
         <Tile icon="card-account-details" color={colors.blue} soft={colors.blueSoft} title="البطاقات" sub="المدرسية" onPress={() => props.onGo('cards')} />
-        <Tile icon="archive-arrow-down" color={colors.orange} soft={colors.orangeSoft} title="الأرشفة" sub="PDF · Word" onPress={() => props.onGo('archive')} />
-        <Tile icon="bank" color={colors.navy} soft={colors.indigoSoft} title="EMIS" sub="النظام الرسمي" onPress={() => props.onGo('emis')} />
-        <Tile icon="web" color={colors.pink} soft={colors.pinkSoft} title="الموقع" sub="الاستمارات" onPress={() => props.onGo('site')} />
       </View>
-
-      <Pressable onPress={() => props.onGo('tools')} style={({ pressed }) => [styles.list, styles.li, pressed && { opacity: 0.85 }]}>
-        <View style={[styles.ic, { backgroundColor: colors.purpleSoft }]}>
-          <Icon name="toolbox" size={21} color={colors.purple} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <T bold style={{ fontSize: 14.5, color: colors.text }}>
-            الأدوات
-          </T>
-          <T style={{ fontSize: 12, color: colors.muted }}>السجلات والكشوف والإحصاء</T>
-        </View>
-        <Icon name="chevron-left" size={20} color={colors.track} />
-      </Pressable>
 
       {props.grades.length ? (
         <>
@@ -217,7 +175,7 @@ function Tile(props: { icon: IconName; color: string; soft: string; title: strin
       <View style={[styles.sq, { backgroundColor: props.soft }]}>
         <Icon name={props.icon} size={26} color={props.color} />
       </View>
-      <T bold style={{ fontSize: 13.5, color: colors.text }}>
+      <T bold style={{ fontSize: 13.5, color: colors.text }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
         {props.title}
       </T>
       <T style={{ fontSize: 10.5, color: colors.muted }} numberOfLines={1}>
@@ -232,7 +190,7 @@ const styles = themed(() =>
     today: { marginHorizontal: 16, marginTop: 14, padding: 14, borderRadius: 20, backgroundColor: colors.card, gap: 10, shadowColor: '#1E1B3A', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
     tTrack: { height: 6, borderRadius: 3, backgroundColor: colors.bg, overflow: 'hidden' },
     tFill: { height: '100%', backgroundColor: colors.green, borderRadius: 3 },
-    svc: { flexDirection: ROW, alignItems: 'center', gap: 12, marginHorizontal: 16, marginTop: 16, padding: 14, borderRadius: 20, backgroundColor: colors.gold, shadowColor: colors.gold, shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 5 },
+    svc: { flexDirection: ROW, alignItems: 'center', gap: 12, marginHorizontal: 16, marginTop: 16, padding: 14, borderRadius: 20, backgroundColor: colors.orange, shadowColor: colors.orange, shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 5 },
     svcIc: { width: 46, height: 46, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
     hero: { backgroundColor: colors.header, paddingHorizontal: 18, paddingTop: 8, paddingBottom: 66, borderBottomLeftRadius: 34, borderBottomRightRadius: 34, overflow: 'hidden' },
     blob: { position: 'absolute', width: 230, height: 230, borderRadius: 115, backgroundColor: 'rgba(255,255,255,0.08)', left: -70, top: -60 },

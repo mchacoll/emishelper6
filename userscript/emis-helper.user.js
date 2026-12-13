@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.63.0
+// @version      8.64.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue

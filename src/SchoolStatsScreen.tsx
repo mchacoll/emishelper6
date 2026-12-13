@@ -1,9 +1,9 @@
 /* (v8.63) الإحصاء والتغييرات: لوحة إحصائية للمدرسة من بيانات المزامنة (تُصدَّر PDF)،
    و«ما الذي تغيّر منذ المزامنة السابقة»: طلاب جدد، غادروا، نُقلوا بين الصفوف أو الشعب */
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import type { StatBlock } from './schoolDocs';
+import type { StatBar, StatBlock } from './schoolDocs';
 import { colors, ROW, themed } from './theme';
 import { Icon, type IconName, T } from './ui';
 
@@ -27,6 +27,7 @@ export function SchoolStatsScreen(props: {
   onSync: () => void;
 }) {
   const [tab, setTab] = useState<'stats' | 'diff'>('stats');
+  const [pick, setPick] = useState<{ b: StatBlock; x: StatBar } | null>(null);
   const d = props.diff;
   const nDiff = d ? d.added.length + d.removed.length + d.moved.length + d.staffAdded.length + d.staffRemoved.length : 0;
   return (
@@ -81,6 +82,7 @@ export function SchoolStatsScreen(props: {
                 <T bold style={{ fontSize: 15, color: colors.text, marginBottom: 4 }}>
                   {b.title}
                 </T>
+                {b.bars.some(x => x.people?.length) ? <T style={{ fontSize: 11, color: colors.muted, marginBottom: 6 }}>اضغط على أي سطر لعرض الأسماء</T> : null}
                 {b.legend.length > 1 ? (
                   <View style={{ flexDirection: ROW, gap: 12, marginBottom: 8 }}>
                     {b.legend.map((l, i) => (
@@ -94,7 +96,12 @@ export function SchoolStatsScreen(props: {
                 {b.bars.map(x => {
                   const sum = x.values.reduce((a, c) => a + c, 0);
                   return (
-                    <View key={x.label} style={{ flexDirection: ROW, alignItems: 'center', gap: 8, paddingVertical: 4 }}>
+                    <Pressable
+                      key={x.label}
+                      disabled={!x.people?.length}
+                      onPress={() => setPick({ b, x })}
+                      style={({ pressed }) => [{ flexDirection: ROW, alignItems: 'center', gap: 8, paddingVertical: 5, borderRadius: 8 }, pressed && { backgroundColor: colors.bg }]}
+                    >
                       <T style={{ width: '32%', fontSize: 12, color: colors.text }} numberOfLines={1}>
                         {x.label}
                       </T>
@@ -104,7 +111,8 @@ export function SchoolStatsScreen(props: {
                       <T bold style={{ width: 34, fontSize: 12.5, color: colors.text, textAlign: 'left' }}>
                         {sum}
                       </T>
-                    </View>
+                      {x.people?.length ? <Icon name="chevron-left" size={16} color={colors.track} /> : null}
+                    </Pressable>
                   );
                 })}
               </View>
@@ -139,6 +147,7 @@ export function SchoolStatsScreen(props: {
           )}
         </ScrollView>
       )}
+      {pick ? <WhoModal b={pick.b} x={pick.x} onClose={() => setPick(null)} /> : null}
       {!props.empty && tab === 'stats' ? (
         <View style={styles.bar}>
           <View style={{ flex: 1 }}>
@@ -156,6 +165,66 @@ export function SchoolStatsScreen(props: {
         </View>
       ) : null}
     </View>
+  );
+}
+
+/** (v8.64) من في هذا الشريط: قائمة مرقّمة، مقسّمة حسب السلسلة (ذكور/إناث، معلمون/إداريون) */
+function WhoModal({ b, x, onClose }: { b: StatBlock; x: StatBar; onClose: () => void }) {
+  const [q, setQ] = useState<number | null>(null);
+  const all = x.people || [];
+  const list = q == null ? all : all.filter(p => (p.s || 0) === q);
+  const series = b.legend.length > 1 ? b.legend.map((l, i) => [l, all.filter(p => (p.s || 0) === i).length] as const) : [];
+  return (
+    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
+      <View style={styles.mBg}>
+        <View style={styles.sheet}>
+          <View style={{ flexDirection: ROW, alignItems: 'center', gap: 10, padding: 16, paddingBottom: 8 }}>
+            <View style={{ flex: 1 }}>
+              <T bold style={{ fontSize: 17, color: colors.text }}>
+                {x.label}
+              </T>
+              <T style={{ fontSize: 12, color: colors.muted }}>
+                {b.title} · {all.length}
+              </T>
+            </View>
+            <Pressable onPress={onClose} style={styles.back} accessibilityLabel="إغلاق" hitSlop={6}>
+              <Icon name="close" size={20} color={colors.text} />
+            </Pressable>
+          </View>
+          {series.length ? (
+            <View style={{ flexDirection: ROW, gap: 8, paddingHorizontal: 16, paddingBottom: 8 }}>
+              {[['الكل', all.length] as const, ...series].map(([l, n], i) => {
+                const on = (i === 0 && q == null) || q === i - 1;
+                return (
+                  <Pressable key={l} onPress={() => setQ(i === 0 ? null : i - 1)} style={[styles.chip, on && { backgroundColor: colors.navy, borderColor: colors.navy }]}>
+                    <T bold={on} style={{ fontSize: 12.5, color: on ? '#fff' : colors.text }}>
+                      {l} ({n})
+                    </T>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+          <FlatList
+            data={list}
+            keyExtractor={(_, i) => String(i)}
+            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 30 }}
+            renderItem={({ item, index }) => (
+              <View style={{ flexDirection: ROW, alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                <T bold style={{ minWidth: 28, textAlign: 'center', fontSize: 13, color: colors.muted }}>
+                  {index + 1}
+                </T>
+                <View style={{ flex: 1 }}>
+                  <T style={{ fontSize: 14, color: colors.text }}>{item.name}</T>
+                  {item.sub ? <T style={{ fontSize: 11.5, color: colors.muted }}>{item.sub}</T> : null}
+                </View>
+                {b.legend.length > 1 ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: BAR()[item.s || 0] }} /> : null}
+              </View>
+            )}
+          />
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -202,6 +271,9 @@ const styles = themed(() =>
     tot: { flexGrow: 1, minWidth: '22%', borderRadius: 16, paddingVertical: 10, alignItems: 'center' },
     track: { flex: 1, height: 14, borderRadius: 5, backgroundColor: colors.bg, overflow: 'hidden', flexDirection: ROW },
     bar: { position: 'absolute', left: 16, right: 16, bottom: 18, flexDirection: ROW, alignItems: 'center', gap: 12, backgroundColor: '#1E1B3A', borderRadius: 20, paddingVertical: 12, paddingHorizontal: 14, elevation: 12 },
+    mBg: { flex: 1, backgroundColor: 'rgba(15,12,40,0.45)', justifyContent: 'flex-end' },
+    sheet: { maxHeight: '85%', minHeight: '50%', backgroundColor: colors.card, borderTopLeftRadius: 26, borderTopRightRadius: 26 },
+    chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
     saveBtn: { flexDirection: ROW, alignItems: 'center', gap: 6, backgroundColor: '#FF7A59', borderRadius: 13, paddingHorizontal: 16, paddingVertical: 10 },
   }),
 );

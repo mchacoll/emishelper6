@@ -112,7 +112,9 @@ export function cardsHtml(list: CardStudent[], school: string, themeKey: string 
 }
 
 /* ===================== التقرير الإحصائي ===================== */
-export type StatBar = { label: string; values: number[] };
+/** (v8.64) s: رقم السلسلة (ذكور/إناث، معلم/موظف) */
+export type StatPerson = { name: string; sub?: string; s?: number };
+export type StatBar = { label: string; values: number[]; people?: StatPerson[] };
 export type StatBlock = { title: string; legend: string[]; bars: StatBar[] };
 export function statsHtml(blocks: StatBlock[], totals: [string, number][], school: string, themeKey: string | undefined, fontR: string, fontB: string): string {
   const th = themeOf(themeKey);

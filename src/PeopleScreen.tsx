@@ -242,17 +242,21 @@ export function PeopleScreen(props: {
           keyExtractor={r => String(r.id)}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 30, gap: 10 }}
           ListEmptyComponent={<T style={{ textAlign: 'center', color: colors.muted, padding: 20 }}>{s.rows.length ? 'لا توجد نتائج' : 'اضغط زر المزامنة للقراءة من EMIS'}</T>}
-          renderItem={({ item }) => <PersonCard r={item} onPress={() => props.onOpen(item.id)} />}
+          renderItem={({ item, index }) => <PersonCard r={item} n={index + 1} onPress={() => props.onOpen(item.id)} />}
         />
       )}
     </View>
   );
 }
 
-function PersonCard({ r, onPress }: { r: PersonRow; onPress: () => void }) {
+function PersonCard({ r, n, onPress }: { r: PersonRow; n: number; onPress: () => void }) {
   const [soft, c] = AV[r.id % AV.length];
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.card, styles.rowCard, pressed && { opacity: 0.85 }]}>
+      {/* (v8.64) التسلسل */}
+      <T bold style={{ minWidth: 26, textAlign: 'center', fontSize: 13, color: colors.muted }}>
+        {n}
+      </T>
       <View style={[styles.sq, { backgroundColor: soft, borderRadius: 25 }]}>
         <T bold style={{ color: c, fontSize: 15 }}>
           {initials(r.name)}

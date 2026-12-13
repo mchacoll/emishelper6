@@ -24,7 +24,7 @@ import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type S
 import { ServicesScreen, type EmisPage, type ServicesState } from './src/ServicesScreen';
 import { ABS_NO, ABS_YES, attChanges, AttendanceScreen, type AttRow, type AttStage, type AttState, type RecRow, ymd } from './src/AttendanceScreen';
 import { SchoolStatsScreen, type DiffPerson, type SyncDiff } from './src/SchoolStatsScreen';
-import { cardsHtml, statsHtml as schoolStatsHtml, warningsHtml, type StatBlock } from './src/schoolDocs';
+import { cardsHtml, statsHtml as schoolStatsHtml, warningsHtml, type StatBlock, type StatPerson } from './src/schoolDocs';
 import { HomeScreen, type HomeCounts, type HomeKey, type SyncState, type SyncStep } from './src/HomeScreen';
 import { archSelection, ArchiveScreen, type ArchiveState, type ArchPerson, PHOTO_LIMIT } from './src/ArchiveScreen';
 import { formsDocxBase64, formsHtml, type FormPerson } from './src/emisForms';
@@ -85,6 +85,7 @@ const K_UPD = 'emis_upd_req_v1';
 const K_BACKUP = 'emis_backup_before_edit_v1';
 const K_AUDIT = 'emis_audit_v1';
 const K_FORM_STYLE = 'app_form_style_v2';
+const TODAY_CARD = false;
 const K_SERVICES = 'app_emis_services_v1'; // (v8.62) قائمة صفحات EMIS المتاحة للحساب (أسماء ومسارات فقط)
 const K_FAVS = 'app_emis_favs_v1'; // (v8.62) الخدمات المفضلة
 const K_ATT_CLASSES = 'app_att_classes_v1'; // (v8.63) الصفوف والشعب (أسماء وأرقام فقط)
@@ -2341,6 +2342,7 @@ function Main() {
   // ملخص غياب اليوم للصفحة الرئيسية (قراءة فقط)
   const todayAt = useRef(0);
   const loadToday = (force = false) => {
+    if (!TODAY_CARD) return; // (v8.64) أُزيلت بطاقة «غياب اليوم» من الرئيسية فلا داعي لطلبات EMIS
     const st = attRef.current.stages;
     if (!st.length || (!force && Date.now() - todayAt.current < 5 * 60000)) return;
     todayAt.current = Date.now();
@@ -2418,29 +2420,51 @@ function Main() {
   };
 
   /* (v8.63) الإحصاء من بيانات المزامنة */
-  const staffRecs = (): Record<string, unknown>[] => {
+  const staffNames = useRef<Record<number, string>>({});
+  useEffect(() => {
+    AsyncStorage.getItem(K_SNAP)
+      .then(v => {
+        const sn = v ? JSON.parse(v) : null;
+        if (sn?.staff) staffNames.current = { ...sn.staff, ...staffNames.current };
+      })
+      .catch(() => {});
+  }, []);
+  const staffRecs = (): [number, Record<string, unknown>][] => {
     const m = new Map<number, unknown>();
     Object.entries(emisCache.current.staff).forEach(([id, r]) => m.set(Number(id), r));
-    if (peopleRef.current.kind === 'staff') peopleRef.current.rows.forEach(r => r.rec && m.set(r.id, r.rec));
-    return [...m.values()].filter(Boolean) as Record<string, unknown>[];
+    if (peopleRef.current.kind === 'staff')
+      peopleRef.current.rows.forEach(r => {
+        staffNames.current[r.id] = r.name;
+        if (r.rec) m.set(r.id, r.rec);
+      });
+    return [...m].filter(([, r]) => r) as [number, Record<string, unknown>][];
   };
   const schoolStats = useMemo(() => {
     const rows = (roster.rows || []).filter(r => !r.failed).sort(rosterOrder);
     const byStage = new Map<string, [number, number]>();
     const byRoom = new Map<string, number>();
     const ages = new Map<string, number>();
+    // (v8.64) من في كل شريط (يظهر عند الضغط عليه)
+    const who = new Map<string, StatPerson[]>();
+    const addWho = (k: string, p: StatPerson) => (who.get(k) || who.set(k, []).get(k)!).push(p);
     const now = new Date();
     rows.forEach(r => {
+      const nm = r.full || [r.name, r.father, r.gf, r.ggf].filter(Boolean).join(' ') || `#${r.id}`;
       const g = byStage.get(r.stage || 'بدون صف') || [0, 0];
       if (r.gender === 'f') g[1]++;
       else g[0]++;
       byStage.set(r.stage || 'بدون صف', g);
+      addWho('st|' + (r.stage || 'بدون صف'), { name: nm, sub: r.room ? `شعبة ${r.room}` : '', s: r.gender === 'f' ? 1 : 0 });
       byRoom.set(`${r.stage} / ${r.room || '—'}`, (byRoom.get(`${r.stage} / ${r.room || '—'}`) || 0) + 1);
+      addWho('rm|' + `${r.stage} / ${r.room || '—'}`, { name: nm, sub: r.gender === 'f' ? 'أنثى' : 'ذكر' });
       const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(r.dob || '');
       if (m) {
         let age = now.getFullYear() - Number(m[1]);
         if (now.getMonth() + 1 < Number(m[2]) || (now.getMonth() + 1 === Number(m[2]) && now.getDate() < Number(m[3]))) age--;
-        if (age > 3 && age < 40) ages.set(`${age} سنة`, (ages.get(`${age} سنة`) || 0) + 1);
+        if (age > 3 && age < 40) {
+          ages.set(`${age} سنة`, (ages.get(`${age} سنة`) || 0) + 1);
+          addWho('ag|' + `${age} سنة`, { name: nm, sub: [r.stage, r.room, (r.dob || '').slice(0, 10)].filter(Boolean).join(' · ') });
+        }
       }
     });
     const staff = staffRecs();
@@ -2452,33 +2476,40 @@ function Main() {
       ['المعلمون', [0, 0]],
       ['الإداريون والموظفون', [0, 0]],
     ];
-    staff.forEach(r => {
+    staff.forEach(([id, r]) => {
+      const nm = staffNames.current[id] || tStr(r.fullName) || `#${id}`;
       const t = isT(r);
       const e = tStr(r.educationLevel) || 'غير محدد';
       const v = edu.get(e) || [0, 0];
       v[t ? 0 : 1]++;
       edu.set(e, v);
       const sp = tStr(r.specialization);
-      if (t && sp) spec.set(sp, (spec.get(sp) || 0) + 1);
+      addWho('ed|' + e, { name: nm, sub: [t ? 'معلم' : 'موظف', sp].filter(Boolean).join(' · '), s: t ? 0 : 1 });
+      if (t && sp) {
+        spec.set(sp, (spec.get(sp) || 0) + 1);
+        addWho('sp|' + sp, { name: nm, sub: tStr(r.educationLevel) });
+      }
       const female = Number(r.gender) === 2 || /انث|أنث/.test(tStr(r.gender));
       sex[t ? 0 : 1][1][female ? 1 : 0]++;
+      addWho('sx|' + sex[t ? 0 : 1][0], { name: nm, sub: sp, s: female ? 1 : 0 });
     });
+    const W = (k: string) => (who.get(k) || []).sort((a, b) => (a.s || 0) - (b.s || 0) || a.name.localeCompare(b.name, 'ar'));
     const blocks: StatBlock[] = [];
     if (rows.length) {
-      blocks.push({ title: 'الطلاب حسب الصف', legend: ['ذكور', 'إناث'], bars: [...byStage].map(([label, v]) => ({ label, values: v })) });
-      blocks.push({ title: 'عدد الطلاب في كل شعبة', legend: [], bars: [...byRoom].map(([label, n]) => ({ label, values: [n] })) });
-      if (ages.size) blocks.push({ title: 'أعمار الطلاب', legend: [], bars: [...ages].sort((x, y) => parseInt(x[0]) - parseInt(y[0])).map(([label, n]) => ({ label, values: [n] })) });
+      blocks.push({ title: 'الطلاب حسب الصف', legend: ['ذكور', 'إناث'], bars: [...byStage].map(([label, v]) => ({ label, values: v, people: W('st|' + label) })) });
+      blocks.push({ title: 'عدد الطلاب في كل شعبة', legend: [], bars: [...byRoom].map(([label, n]) => ({ label, values: [n], people: W('rm|' + label) })) });
+      if (ages.size) blocks.push({ title: 'أعمار الطلاب', legend: [], bars: [...ages].sort((x, y) => parseInt(x[0]) - parseInt(y[0])).map(([label, n]) => ({ label, values: [n], people: W('ag|' + label) })) });
     }
     if (staff.length) {
-      blocks.push({ title: 'الكادر حسب الجنس', legend: ['ذكور', 'إناث'], bars: sex.map(([label, v]) => ({ label, values: v })) });
-      blocks.push({ title: 'التحصيل الدراسي', legend: ['معلمون', 'إداريون'], bars: [...edu].sort((x, y) => y[1][0] + y[1][1] - x[1][0] - x[1][1]).map(([label, v]) => ({ label, values: v })) });
-      if (spec.size) blocks.push({ title: 'المعلمون حسب الاختصاص', legend: [], bars: [...spec].sort((x, y) => y[1] - x[1]).slice(0, 15).map(([label, n]) => ({ label, values: [n] })) });
+      blocks.push({ title: 'الكادر حسب الجنس', legend: ['ذكور', 'إناث'], bars: sex.map(([label, v]) => ({ label, values: v, people: W('sx|' + label) })) });
+      blocks.push({ title: 'التحصيل الدراسي', legend: ['معلمون', 'إداريون'], bars: [...edu].sort((x, y) => y[1][0] + y[1][1] - x[1][0] - x[1][1]).map(([label, v]) => ({ label, values: v, people: W('ed|' + label) })) });
+      if (spec.size) blocks.push({ title: 'المعلمون حسب الاختصاص', legend: [], bars: [...spec].sort((x, y) => y[1] - x[1]).map(([label, n]) => ({ label, values: [n], people: W('sp|' + label) })) });
     }
     const totals: [string, number][] = [
       ['طالب', rows.length],
       ['شعبة', byRoom.size],
-      ['معلم', staff.filter(isT).length || homeCounts.teachers || 0],
-      ['موظف', staff.filter(r => !isT(r)).length || homeCounts.staff || 0],
+      ['معلم', staff.filter(([, r]) => isT(r)).length || homeCounts.teachers || 0],
+      ['موظف', staff.filter(([, r]) => !isT(r)).length || homeCounts.staff || 0],
     ];
     return { blocks, totals, empty: !rows.length && !staff.length };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2533,6 +2564,7 @@ function Main() {
     }
     const now: Snap['staff'] = {};
     list.forEach(e => (now[e.id] = e.name));
+    staffNames.current = { ...staffNames.current, ...now };
     if (prev && Object.keys(prev.staff || {}).length && list.length >= Object.keys(prev.staff).length * 0.5) {
       const staffAdded = list.filter(e => !prev!.staff[e.id]).map(e => ({ name: e.name }));
       const staffRemoved = Object.entries(prev.staff)
@@ -2711,29 +2743,18 @@ function Main() {
         <Pressable onPress={() => (emisTitle && active === 'emis' ? backToServices() : goHome('home'))} style={styles.logo} accessibilityLabel="رجوع">
           <Icon name="arrow-right" size={22} color="#fff" />
         </Pressable>
-        {/* (v8.60) التبديل بين موقع الطلاب و EMIS */}
-        {emisTitle && active === 'emis' ? (
-          <View style={{ flex: 1 }}>
-            <T bold style={{ color: '#fff', fontSize: 15.5 }} numberOfLines={1}>
-              {emisTitle}
-            </T>
-            <T style={{ color: 'rgba(255,255,255,0.7)', fontSize: 11 }}>خدمات EMIS</T>
-          </View>
-        ) : (
-        <View style={styles.seg}>
-          {(['site', 'emis'] as const).map(k => {
-            const on = (active === 'emis') === (k === 'emis');
-            return (
-              <Pressable key={k} onPress={() => goHome(k)} style={[styles.segItem, on && styles.segOn]}>
-                {k === 'emis' && emisOk ? <View style={styles.statusDot} /> : null}
-                <T bold style={{ fontSize: 13.5, color: on ? colors.navy : 'rgba(255,255,255,0.85)' }}>
-                  {k === 'emis' ? 'EMIS' : 'موقع الطلاب'}
-                </T>
-              </Pressable>
-            );
-          })}
+        {/* (v8.64) حُذف التبديل بين الشاشتين: عنوان الصفحة فقط، والتنقل من الرئيسية */}
+        <View style={{ flex: 1 }}>
+          <T bold style={{ color: '#fff', fontSize: 15.5 }} numberOfLines={1}>
+            {emisTitle && active === 'emis' ? emisTitle : active === 'site' ? 'موقع الاستمارات' : 'EMIS'}
+          </T>
+          {active === 'emis' ? (
+            <View style={{ flexDirection: ROW, alignItems: 'center', gap: 5 }}>
+              {emisOk ? <View style={styles.statusDot} /> : null}
+              <T style={{ color: 'rgba(255,255,255,0.7)', fontSize: 11 }}>{emisOk ? 'متصل' : 'النظام الرسمي'}</T>
+            </View>
+          ) : null}
         </View>
-        )}
         {page === 'web' ? (
           <IconButton
             icon="refresh"
@@ -2760,7 +2781,7 @@ function Main() {
         {/* (v8.51) صفحتا الأدوات والإعدادات داخل التطبيق (فوق الصفحات، تحت الشريط السفلي) */}
         {showHome ? (
           <View style={[styles.stacked, { zIndex: 19, elevation: 19, backgroundColor: colors.bg }]}>
-            <HomeScreen school={roster.school} counts={homeCounts} grades={homeGrades} emisOk={emisOk} sync={sync} onSync={syncAll} today={today} updateBadge={!!pendingUpdate} onGo={goHome} />
+            <HomeScreen school={roster.school} counts={homeCounts} grades={homeGrades} emisOk={emisOk} sync={sync} onSync={syncAll} updateBadge={!!pendingUpdate} onGo={goHome} />
           </View>
         ) : null}
         {showTools ? (
