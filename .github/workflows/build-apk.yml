@@ -97,8 +97,13 @@ jobs:
           build_edition () {
             ed="$1"; prefix="$2"
             echo "::group::Build edition=$ed ($prefix)"
+            # مهمّ: APP_EDITION يجب أن يكون في البيئة أثناء gradlew أيضاً، لأن
+            # expo-constants يُعيد توليد إعدادات التشغيل (extra.edition) وقت البناء
+            # عبر تقييم app.config.js — لا وقت prebuild فقط. بدون التصدير كانت نسخة
+            # «مُعين» تُبنى باسم/أيقونة صحيحة لكن تسلك كالنسخة الكاملة وقت التشغيل.
+            export APP_EDITION="$ed"
             rm -rf android
-            APP_EDITION="$ed" npx expo prebuild -p android --no-install
+            npx expo prebuild -p android --no-install
             echo "$KS" | tr -d ' \r\n' | base64 -d > android/app/release.keystore
             ( cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a )
             rm -f android/app/release.keystore
