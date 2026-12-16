@@ -5,9 +5,10 @@
    - كشف اختلاف بين أسماء ملف القيد وأسماء EMIS */
 import * as XLSX from 'xlsx';
 
-import { base64, utf8, x } from './docx';
+import { base64, utf8, x, zipStored } from './docx';
 import { acYearAr } from './official';
 import { QEED_LOGO_B64, QEED_LOGO_NAME, QEED_LOGO_REL, QEED_PAGE, QEED_PARTS } from './qeed.generated';
+import { QEED3_PAGE, QEED3_PARTS } from './qeed3.generated';
 import { arCompare, arKey, lc, type NameMode, type RosterRow, studentName } from './roster';
 
 export type QeedEntry = { name: string; qeed: string; room: string };
@@ -202,6 +203,85 @@ export const QEED_COLORS: { hex: string; label: string }[] = [
   { hex: '8B5A00', label: 'بني' },
 ];
 
+/** (v8.90) الثالث المتوسط له قالب Word خاص (سجل مختلف الدروس والأعمدة)؛ الأول والثاني يبقيان على القالب القديم */
+export const isThirdMiddle = (stage?: string) => {
+  const t = String(stage || '').replace(/[أإآ]/g, 'ا');
+  return /الثالث|3/.test(t) && /متوسط/.test(t);
+};
+
+/** الشعار المستعمل: ئازادي شعارها المدمج، والعامة شعار المدرسة المرفوع إن وُجد */
+export const qeedLogoOf = (variant: QeedVariant, logo?: QeedLogo | null): { b64: string; png: boolean } | null =>
+  variant === 'azadi' ? { b64: QEED_LOGO_B64, png: false } : logo && logo.b64 ? { b64: logo.b64, png: !!logo.png } : null;
+
+/** أبعاد الصورة (PNG / JPEG) من رأس الملف، حتى لا يتشوه الشعار */
+function imgSize(b64: string, png: boolean): [number, number] {
+  try {
+    const b = fromB64(b64.slice(0, 120000));
+    if (png) return [((b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]) >>> 0, ((b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]) >>> 0];
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const m = b[i + 1];
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [(b[i + 7] << 8) | b[i + 8], (b[i + 5] << 8) | b[i + 6]];
+      i += 2 + ((b[i + 2] << 8) | b[i + 3]);
+    }
+  } catch {}
+  return [1, 1];
+}
+
+/** بيانات صفحة كل طالب (مشتركة بين Word و PDF والمعاينة) */
+export type QeedPage = { page: number; name: string; dob: string; cls: string; qeed: string };
+export function qeedPages(grade: RosterRow[], pick: Set<number>, rep: QeedReport, classOf: (r: RosterRow) => string, mode: NameMode = '4'): QeedPage[] {
+  const out: QeedPage[] = [];
+  grade.forEach((r, i) => {
+    if (!pick.has(r.id)) return;
+    out.push({ page: i + 1, name: studentName(r, mode), dob: dobText(r.dob), cls: classOf(r), qeed: rep.matches.get(r.id)?.entry?.qeed || '' });
+  });
+  return out;
+}
+
+/** Word الثالث المتوسط: صفحة لكل طالب، والشعار في وسط الرأس (بين المدرسة وبيانات الطالب) */
+function qeed3DocxBase64(pages: QeedPage[], school: string, style: QeedStyle, logo: { b64: string; png: boolean } | null): string {
+  const B = style.bold ? '<w:b/><w:bCs/>' : '<w:b w:val="false"/><w:bCs w:val="false"/>';
+  const C = /^[0-9A-F]{6}$/i.test(style.color) && style.color !== '000000' ? `<w:color w:val="${style.color}"/>` : '';
+  const ext = logo ? (logo.png ? 'png' : 'jpg') : '';
+  const [iw, ih] = logo ? imgSize(logo.b64, logo.png) : [1, 1];
+  const MAXW = 900000; // ≈ 2.5 سم
+  const cx = iw >= ih ? MAXW : Math.round((MAXW * iw) / ih);
+  const cy = iw >= ih ? Math.round((MAXW * ih) / Math.max(1, iw)) : MAXW;
+  const drawing = (id: number) =>
+    `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent t="0" r="0" b="0" l="0"/><wp:docPr id="${id}" name="logo${id}" descr=""/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="logo.${ext}" descr=""/><pic:cNvPicPr><a:picLocks noChangeAspect="1" noChangeArrowheads="1"/></pic:cNvPicPr></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId90"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr bwMode="auto"><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  // أحجام الخط: الأطول يُصغَّر حتى يتسع في خانته
+  const nameSz = (n: string) => (n.length > 34 ? 18 : n.length > 28 ? 20 : 23);
+  const schoolSz = school.length > 34 ? 18 : school.length > 26 ? 20 : 24;
+  const body = pages
+    .map((p, i) =>
+      QEED3_PAGE.replace('{{SCHOOL}}', x(school))
+        .replace(/\{\{SSZ\}\}/g, String(schoolSz))
+        .replace('{{YEAR}}', acYearAr())
+        .replace('{{PAGE}}', String(p.page))
+        .replace('{{NAME}}', x(p.name))
+        .replace(/\{\{NSZ\}\}/g, String(nameSz(p.name)))
+        .replace('{{DOB}}', x(p.dob))
+        .replace('{{CLASS}}', x(p.cls))
+        .replace('{{QEED}}', x(p.qeed))
+        .replace('{{PRINCIPAL}}', '')
+        .replace('{{LOGO}}', logo ? drawing(i + 1) : '')
+        .split('{{B}}{{C}}')
+        .join(B + C),
+    )
+    .join(PAGE_BREAK);
+  const files: { name: string; data: string | Uint8Array }[] = QEED3_PARTS.map(part => {
+    let d = part.data;
+    if (part.name === 'word/document.xml') d = d.replace('{{PAGES}}', body);
+    if (part.name === 'word/_rels/document.xml.rels')
+      d = d.replace('{{LOGOREL}}', logo ? `<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.${ext}"/>` : '');
+    return { name: part.name, data: d };
+  });
+  if (logo) files.push({ name: `word/media/logo.${ext}`, data: fromB64(logo.b64) });
+  return base64(zipStored(files));
+}
+
 export function qeedDocxBase64(
   variant: QeedVariant,
   grade: RosterRow[],
@@ -213,6 +293,10 @@ export function qeedDocxBase64(
   mode: NameMode = '4',
   logo?: QeedLogo | null,
 ): string {
+  // (v8.90) الثالث المتوسط ← القالب الجديد
+  if (isThirdMiddle(grade.find(r => pick.has(r.id))?.stage)) {
+    return qeed3DocxBase64(qeedPages(grade, pick, rep, classOf, mode), school || (variant === 'azadi' ? 'متوسطة ئازادي للبنين' : ''), style, qeedLogoOf(variant, logo));
+  }
   // شعار يُدمج: ئازادي شعارها المدمج، والعامة شعار المدرسة المرفوع إن وُجد
   const useLogo =
     variant === 'azadi'

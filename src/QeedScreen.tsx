@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { QEED_COLORS, type QeedEntry, type QeedStyle, type QeedVariant } from './qeed';
 import { NameModePicker } from './NameModePicker';
+import { QeedPicker, type QeedPickState } from './QeedPicker';
 import { gradesOf, type NameMode, type RosterRow } from './roster';
 import { colors, radius, ROW, themed } from './theme';
 import { Button, Card, Icon, IconButton, SectionTitle, T } from './ui';
@@ -19,6 +20,7 @@ export type QeedState = {
   style: QeedStyle;
   logo?: { b64: string; png?: boolean };
   logoBusy?: boolean;
+  pick?: QeedPickState; // (v8.90) شاشة اختيار الطلاب قبل الإنشاء
   report?: { title: string; text: string; counts: { name: number; room: number; noQeed: number; notInEmis: number } };
 };
 
@@ -27,7 +29,13 @@ export function QeedScreen(props: {
   onClose: () => void;
   onImport: () => void;
   onClear: () => void;
-  onMake: (gk: string, rk: string | null) => void;
+  onMake: (gk: string, rk: string | null) => void; // يفتح شاشة اختيار الطلاب
+  previewHtml: string;
+  onPickToggle: (id: number) => void;
+  onPickAll: () => void;
+  onPickNone: () => void;
+  onPickClose: () => void;
+  onPickMake: (fmt: 'word' | 'pdf') => void;
   onShareReport: () => void;
   onPickLogo: () => void;
   onFetchLogo: () => void;
@@ -128,7 +136,7 @@ export function QeedScreen(props: {
 
           <Button kind="soft" icon="file-eye-outline" label="معاينة صفحة (أول طالب) قبل الحفظ" onPress={props.onPreview} disabled={s.busy || s.loading || !rows.length} />
 
-          <SectionTitle>اختر الصف والشعبة (من EMIS)</SectionTitle>
+          <SectionTitle>اختر الصف والشعبة (من EMIS) ثم حدّد الطلاب</SectionTitle>
           {s.loading ? (
             <Card style={{ padding: 20, alignItems: 'center', gap: 8 }}>
               <ActivityIndicator color={colors.navy} />
@@ -160,7 +168,7 @@ export function QeedScreen(props: {
           {s.busy ? (
             <View style={{ flexDirection: ROW, alignItems: 'center', gap: 8, padding: 8 }}>
               <ActivityIndicator color={colors.navy} />
-              <T style={{ fontSize: 13 }}>جارٍ إنشاء ملف Word…</T>
+              <T style={{ fontSize: 13 }}>جارٍ إنشاء الملف…</T>
             </View>
           ) : null}
 
@@ -181,6 +189,16 @@ export function QeedScreen(props: {
           ) : null}
         </ScrollView>
       </SafeAreaView>
+      <QeedPicker
+        pick={s.pick}
+        previewHtml={props.previewHtml}
+        busy={s.busy}
+        onToggle={props.onPickToggle}
+        onAll={props.onPickAll}
+        onNone={props.onPickNone}
+        onClose={props.onPickClose}
+        onMake={props.onPickMake}
+      />
     </Modal>
   );
 }
