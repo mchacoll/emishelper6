@@ -2,43 +2,181 @@ name: Build APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, 'claude/**']
+    paths-ignore: ['**.md']
+
+# بناء واحد في كل مرة: البناء الأحدث يلغي الأقدم، فلا يُنشر إصدار قديم بعد الأحدث
+# (كان «آخر إصدار» يصير القديم إذا انتهى بناؤه متأخراً، فلا يرى التطبيق التحديث)
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # بصمة شهادة توقيع التطبيق (عامة، تظهر في أي APK منشور) — النسختان موقّعتان بنفس المفتاح
+  EXPECTED_CERT: 0cb854cab9bd2d4b393255e3e3973dd24d9e197ca169ff1dec232cfc05b63fca
+
+permissions:
+  contents: write # لنشر الإصدار (التحديث من داخل التطبيق)
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # نسختان تُبنيان بالتسلسل (بوابة EMIS + مُعين EMIS)، فنمنح وقتاً أوسع
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip project
-        run: unzip -o emishelper-android-source-v3.zip
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      - name: Build number
+        run: echo "BUILD_NUMBER=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          cache: npm
+
+      # هل تغيّر كود التطبيق؟ إن تغيّر السكربت فقط فلا نبني APK جديداً:
+      # يُنشر السكربت وحده (بضع مئات من الكيلوبايت) ويحدّثه التطبيق بدون إعادة تثبيت.
+      # البصمة مشتقّة من المصدر المشترك (نفس الكود للنسختين)، فتُعاد النسختان معاً.
+      - name: Detect script-only change
+        run: |
+          APP_HASH=$(node -e '
+            const { execSync } = require("child_process"), crypto = require("crypto"), fs = require("fs");
+            const files = execSync("git ls-files", { encoding: "utf8" }).split("\n")
+              .filter(f => f && !/^(userscript\/|src\/userscript\.generated\.ts$|release\.json$)/.test(f) && !/\.md$/.test(f)).sort();
+            const h = crypto.createHash("sha256");
+            for (const f of files) {
+              let c = fs.readFileSync(f);
+              if (f === "app.json") { const j = JSON.parse(c); delete j.expo.version; if (j.expo.android) delete j.expo.android.versionCode; c = Buffer.from(JSON.stringify(j)); }
+              h.update(f + "\0"); h.update(c);
+            }
+            console.log(h.digest("hex").slice(0, 16));')
+          echo "APP_HASH=$APP_HASH" >> "$GITHUB_ENV"
+          mkdir -p out
+          B="https://github.com/${{ github.repository }}/releases/latest/download"
+          curl -fsSL "$B/version.json"       -o out/prev.json       || echo '{}' > out/prev.json
+          curl -fsSL "$B/version.moein.json" -o out/prev.moein.json || echo '{}' > out/prev.moein.json
+          PREV_APP=$(node -e 'try{console.log(require("./out/prev.json").appHash||"")}catch(e){console.log("")}')
+          PREV_MOEIN=$(node -e 'try{console.log(require("./out/prev.moein.json").appHash||"")}catch(e){console.log("")}')
+          # إعادة الاستخدام تتطلّب أن تكون النسختان منشورتين سابقاً بنفس البصمة
+          if [ "${{ github.event_name }}" = "push" ] && [ -n "$PREV_APP" ] && [ "$PREV_APP" = "$APP_HASH" ] && [ -n "$PREV_MOEIN" ] && [ "$PREV_MOEIN" = "$APP_HASH" ]; then
+            echo "SCRIPT_ONLY=1" >> "$GITHUB_ENV"; echo "Script-only change: no APK build"
+          else
+            echo "SCRIPT_ONLY=0" >> "$GITHUB_ENV"; echo "App changed (app:$PREV_APP moein:$PREV_MOEIN -> $APP_HASH): full build"
+          fi
 
       - uses: actions/setup-java@v4
+        if: env.SCRIPT_ONLY != '1'
         with:
           distribution: temurin
           java-version: 17
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: npm ci
 
-      - name: Generate native Android project
-        run: npx expo prebuild -p android --no-install
+      - name: Embed userscript + typecheck + lint
+        run: |
+          npm run embed
+          npm run typecheck
+          npm run lint
 
-      - name: Build release APK
-        working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+      # بناء النسختين بالتسلسل: لكلٍّ prebuild خاصّ (اسم/حزمة/شعار مختلف) ثم توقيع بنفس مفتاح المشروع.
+      #   app    → emishelper*.apk  (بوابة EMIS)
+      #   public → moein*.apk       (مُعين EMIS)
+      - name: Build release APKs (both editions)
+        if: env.SCRIPT_ONLY != '1'
+        env:
+          KS: ${{ secrets.EMIS_KEYSTORE_B64 }}
+          EMIS_KEYSTORE_PASSWORD: ${{ secrets.EMIS_KEYSTORE_PASSWORD }}
+          EMIS_KEY_ALIAS: emis
+          EXPO_OFFLINE: '1'
+        run: |
+          set -e
+          if [ -z "$KS" ] || [ -z "$EMIS_KEYSTORE_PASSWORD" ]; then echo "::error::EMIS_KEYSTORE_B64 / EMIS_KEYSTORE_PASSWORD secrets are missing"; exit 1; fi
+          SIGNER=""
+          build_edition () {
+            ed="$1"; prefix="$2"
+            echo "::group::Build edition=$ed ($prefix)"
+            # مهمّ: APP_EDITION يجب أن يكون في البيئة أثناء gradlew أيضاً، لأن
+            # expo-constants يُعيد توليد إعدادات التشغيل (extra.edition) وقت البناء
+            # عبر تقييم app.config.js — لا وقت prebuild فقط. بدون التصدير كانت نسخة
+            # «مُعين» تُبنى باسم/أيقونة صحيحة لكن تسلك كالنسخة الكاملة وقت التشغيل.
+            export APP_EDITION="$ed"
+            rm -rf android
+            npx expo prebuild -p android --no-install
+            echo "$KS" | tr -d ' \r\n' | base64 -d > android/app/release.keystore
+            ( cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a )
+            rm -f android/app/release.keystore
+            D=android/app/build/outputs/apk/release
+            cp "$D/app-universal-release.apk"   "out/$prefix.apk"
+            cp "$D/app-arm64-v8a-release.apk"    "out/$prefix-arm64-v8a.apk"
+            cp "$D/app-armeabi-v7a-release.apk"  "out/$prefix-armeabi-v7a.apk"
+            if [ -z "$SIGNER" ]; then SIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"; fi
+            for f in "out/$prefix.apk" "out/$prefix-arm64-v8a.apk" "out/$prefix-armeabi-v7a.apk"; do
+              "$SIGNER" verify --print-certs "$f" | grep -q "SHA-256 digest: $EXPECTED_CERT" || { echo "::error::$f is not signed with the project key"; exit 1; }
+            done
+            echo "::endgroup::"
+          }
+          build_edition app emishelper
+          build_edition public moein
+
+      - name: Reuse APKs (script-only)
+        if: env.SCRIPT_ONLY == '1'
+        run: |
+          B="https://github.com/${{ github.repository }}/releases/latest/download"
+          for f in emishelper.apk emishelper-arm64-v8a.apk emishelper-armeabi-v7a.apk \
+                   moein.apk moein-arm64-v8a.apk moein-armeabi-v7a.apk; do
+            curl -fsSL "$B/$f" -o "out/$f" || rm -f "out/$f"
+          done
+          test -f out/emishelper.apk
+          test -f out/moein.apk
+
+      - name: Prepare release files
+        run: |
+          cp userscript/emis-helper.user.js out/emis-helper.user.js
+          node -e '
+            const fs = require("fs");
+            const app = require("./app.json").expo;
+            const rel = JSON.parse(fs.readFileSync("release.json", "utf8"));
+            const prevApp = JSON.parse(fs.readFileSync("out/prev.json", "utf8"));
+            const prevMoein = JSON.parse(fs.readFileSync("out/prev.moein.json", "utf8"));
+            const sv = (fs.readFileSync("userscript/emis-helper.user.js", "utf8").match(/@version\s+([\d.]+)/) || [])[1];
+            const scriptOnly = process.env.SCRIPT_ONLY === "1";
+            const sizes = (names) => { const o = {}; for (const f of names) if (fs.existsSync("out/" + f)) o[f] = fs.statSync("out/" + f).size; return o; };
+            const manifest = (prev, apks) => ({
+              version: scriptOnly ? prev.version : app.version,
+              versionCode: scriptOnly ? prev.versionCode : Number(process.env.BUILD_NUMBER),
+              scriptVersion: sv, scriptMinBuild: rel.scriptMinBuild || 0, notes: rel.notes || [],
+              appHash: process.env.APP_HASH, apkSizes: sizes(apks),
+            });
+            const mApp = manifest(prevApp, ["emishelper.apk", "emishelper-arm64-v8a.apk", "emishelper-armeabi-v7a.apk"]);
+            const mMoein = manifest(prevMoein, ["moein.apk", "moein-arm64-v8a.apk", "moein-armeabi-v7a.apk"]);
+            fs.writeFileSync("out/version.json", JSON.stringify(mApp, null, 2));
+            fs.writeFileSync("out/version.moein.json", JSON.stringify(mMoein, null, 2));
+            fs.writeFileSync("out/notes.md", (scriptOnly ? "تحديث السكربت فقط (v" + sv + ") — بدون تنزيل التطبيق\n\n" : "") + (rel.notes || []).map(n => "- " + n).join("\n") + "\n");
+            const tag = scriptOnly ? "v" + mApp.version + "-b" + mApp.versionCode + "-s" + process.env.BUILD_NUMBER : "v" + mApp.version + "-b" + mApp.versionCode;
+            fs.appendFileSync(process.env.GITHUB_ENV, "RELEASE_TAG=" + tag + "\n");
+            console.log({ app: mApp, moein: mMoein });
+          '
+          rm -f out/prev.json out/prev.moein.json
 
       - name: Upload APK
+        if: env.SCRIPT_ONLY != '1'
         uses: actions/upload-artifact@v4
         with:
           name: emishelper-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: out/*.apk
+
+      - name: Publish release (in-app update)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: بوابة EMIS + مُعين EMIS ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          make_latest: 'true'
+          body_path: out/notes.md
+          files: |
+            out/*.apk
+            out/version.json
+            out/version.moein.json
+            out/emis-helper.user.js
