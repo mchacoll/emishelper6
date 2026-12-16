@@ -18,10 +18,11 @@ import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react
 import { type AuditRow, AuditScreen, type AuditState, auditToRows } from './src/AuditScreen';
 import { type PlaceChange, PlaceFixScreen, type PlaceFixState } from './src/PlaceFixScreen';
 import { rosterDocxBase64, statsDocxBase64 } from './src/docx';
-import { statsHtml } from './src/official';
+import { acYearAr, statsHtml } from './src/official';
 import { form6DocxBase64, sixthGrade } from './src/form6';
 import { gradeSheetDocxBase64, SHEET_TITLE, type SheetKind, sheetGrades } from './src/gradesheets';
-import { matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedLogo, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
+import { isThirdMiddle, matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedLogo, qeedLogoOf, qeedPages, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
+import { qeedHtml } from './src/qeedHtml';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
 import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
 import { ServicesScreen, type EmisPage, type ServicesState } from './src/ServicesScreen';
@@ -441,6 +442,30 @@ function Main() {
   }, []);
   // (v8.52) شكل اسم الطالب في كل الاستمارات والكشوف (يُحفظ فوراً)
   const nameMode = settings.nameMode || '4';
+  const [qeedPreviewHtml, setQeedPreviewHtml] = useState('');
+  // (v8.90) نموذج الصفحة في شاشة اختيار الطلاب: صفحة أول طالب محدد بالشكل الحقيقي (قبل إنشاء الملف)
+  useEffect(() => {
+    const pk = qeed.pick;
+    const firstId = pk?.list.find(i => pk.sel.includes(i.id))?.id;
+    if (!pk || firstId == null) return void setQeedPreviewHtml('');
+    let dead = false;
+    (async () => {
+      const f = await loadFontsB64().catch(() => null);
+      const all = qeed.rows.filter(r => !r.failed);
+      const grade = orderGrade(all.filter(r => r.gk === pk.gk));
+      const first = grade.find(r => r.id === firstId);
+      if (!first || dead) return;
+      const rep = matchQeed(grade, all, qeed.entries);
+      const pages = qeedPages(grade, new Set([firstId]), rep, r => [r.stage, r.room].filter(Boolean).join(' / '), nameMode);
+      const school = qeed.variant === 'azadi' ? 'متوسطة ئازادي للبنين' : roster.school || '';
+      const html = qeedHtml(pages, { third: isThirdMiddle(first.stage), school, year: acYearAr(), logo: qeedLogoOf(qeed.variant, qeed.logo), style: qeed.style, fontR: f?.r, fontB: f?.b, preview: true });
+      if (!dead) setQeedPreviewHtml(html);
+    })();
+    return () => {
+      dead = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qeed.pick?.gk, qeed.pick?.sel[0], qeed.pick?.sel.length, qeed.logo, qeed.style, qeed.variant, nameMode]);
   const setNameMode = (m: '3' | '4' | '4s') => saveSettings({ ...settingsRef.current, nameMode: m });
 
   const addOp = (o: Op) => {
@@ -2191,35 +2216,72 @@ function Main() {
       }
     }, 80);
   };
+  /* (v8.90) الضغط على الصف/الشعبة يفتح اختيار الطلاب (الكل محدد افتراضياً) مع نموذج الصفحة */
   const makeQeed = (gk: string, rk: string | null) => {
     const q = qeed;
     const all = q.rows.filter(r => !r.failed);
     const grade = orderGrade(all.filter(r => r.gk === gk));
-    if (!grade.length) return;
-    const pick = new Set(grade.filter(r => rk === null || r.rk === rk).map(r => r.id));
-    const first = grade.find(r => pick.has(r.id))!;
-    const stage = first.stage || '';
-    const title = rk === null ? stage : `${stage} — ${first.room}`;
+    const scope = grade.filter(r => rk === null || r.rk === rk);
+    if (!scope.length) return;
+    const stage = scope[0].stage || '';
+    const title = rk === null ? stage : `${stage} — ${scope[0].room}`;
+    setQeed(x => ({
+      ...x,
+      pick: { gk, rk, title, list: scope.map(r => ({ id: r.id, name: studentName(r, nameMode) || r.full || '', room: r.room || '', page: grade.indexOf(r) + 1 })), sel: scope.map(r => r.id) },
+    }));
+  };
+  const qeedPickToggle = (id: number) =>
+    setQeed(x => (x.pick ? { ...x, pick: { ...x.pick, sel: x.pick.sel.includes(id) ? x.pick.sel.filter(i => i !== id) : [...x.pick.sel, id] } } : x));
+  const qeedPickAll = () => setQeed(x => (x.pick ? { ...x, pick: { ...x.pick, sel: x.pick.list.map(i => i.id) } } : x));
+  const qeedPickNone = () => setQeed(x => (x.pick ? { ...x, pick: { ...x.pick, sel: [] } } : x));
+  const qeedPickClose = () => setQeed(x => (x.busy ? x : { ...x, pick: undefined }));
+  /** إنشاء الملف للطلاب المحددين فقط (من أُلغي تحديده لا يظهر): Word أو PDF */
+  const qeedPickMake = (fmt: 'word' | 'pdf') => {
+    const q = qeed;
+    const pk = q.pick;
+    if (!pk || !pk.sel.length) return;
+    const all = q.rows.filter(r => !r.failed);
+    const grade = orderGrade(all.filter(r => r.gk === pk.gk));
+    const pick = new Set(pk.sel);
+    const first = grade.find(r => pick.has(r.id));
+    if (!first) return;
+    const title = pk.title;
     const rep = matchQeed(grade, all, q.entries);
     setQeed(x => ({ ...x, busy: true }));
     // نترك الواجهة ترسم مؤشر الانتظار قبل العمل الثقيل
     setTimeout(async () => {
       try {
         const school = q.variant === 'azadi' ? 'متوسطة ئازادي للبنين' : roster.school || '';
-        const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, r => [r.stage, r.room].filter(Boolean).join(' / '), q.style, settingsRef.current.nameMode || '4', q.logo);
+        const classOf = (r: RosterRow) => [r.stage, r.room].filter(Boolean).join(' / ');
+        const mode = settingsRef.current.nameMode || '4';
         const fname = ('سجل الدرجات - ' + title).replace(/[\\/:*?"<>|]+/g, ' ');
-        const uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
-        await FileSystem.writeAsStringAsync(uri, b64, { encoding: FileSystem.EncodingType.Base64 });
+        let uri = '';
+        if (fmt === 'word') {
+          const b64 = qeedDocxBase64(q.variant, grade, pick, rep, school, classOf, q.style, mode, q.logo);
+          uri = (FileSystem.cacheDirectory || '') + fname + '.docx';
+          await FileSystem.writeAsStringAsync(uri, b64, { encoding: FileSystem.EncodingType.Base64 });
+        } else {
+          const f = await loadFontsB64();
+          const html = qeedHtml(qeedPages(grade, pick, rep, classOf, mode), { third: isThirdMiddle(first.stage), school, year: acYearAr(), logo: qeedLogoOf(q.variant, q.logo), style: q.style, fontR: f.r, fontB: f.b });
+          const { uri: tmp } = await Print.printToFileAsync({ html, width: 595, height: 842 });
+          uri = (FileSystem.cacheDirectory || '') + fname + '.pdf';
+          await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+          await FileSystem.moveAsync({ from: tmp, to: uri });
+        }
         setQeed(x => ({
           ...x,
           busy: false,
+          pick: undefined,
           report: {
             title,
             text: reportText(rep, title),
             counts: { name: rep.nameDiffs.length, room: rep.roomDiffs.length, noQeed: rep.noQeed.length, notInEmis: rep.notInEmis.length },
           },
         }));
-        await Sharing.shareAsync(uri, { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: fname });
+        await Sharing.shareAsync(
+          uri,
+          fmt === 'word' ? { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', dialogTitle: fname } : { mimeType: 'application/pdf', dialogTitle: fname, UTI: 'com.adobe.pdf' },
+        );
       } catch (e) {
         setQeed(x => ({ ...x, busy: false }));
         Alert.alert('تعذّر إنشاء السجل', (e as Error)?.message || '');
@@ -3610,6 +3672,12 @@ function Main() {
         onImport={importQeed}
         onClear={clearQeed}
         onMake={makeQeed}
+        previewHtml={qeedPreviewHtml}
+        onPickToggle={qeedPickToggle}
+        onPickAll={qeedPickAll}
+        onPickNone={qeedPickNone}
+        onPickClose={qeedPickClose}
+        onPickMake={qeedPickMake}
         onPickLogo={pickQeedLogo}
         onFetchLogo={fetchQeedLogo}
         onClearLogo={clearQeedLogo}
