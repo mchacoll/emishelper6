@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.86.0
+// @version      8.86.1
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -19,6 +19,9 @@
   /* ===================== الإعدادات ===================== */
   const MY_SITE_HOSTS = ['studentgate-kbbtktoc.manus.space'];
   const EMIS_HOSTS = ['emis.moedu.gov.iq'];
+  // (v8.86.1) موقع طلاب خانقين المهني: يُضاف إلى الموقع الحالي ولا يحلّ محلّه
+  for (const h of ['khanaqin-vocational.emisgate.workers.dev', 'khanaqin-students.emisgate.workers.dev'])
+    if (!MY_SITE_HOSTS.includes(h)) MY_SITE_HOSTS.push(h);
   const DATE_FORMAT = 'YYYY-MM-DD';
   const IS_TOUCH = (() => { try { return matchMedia('(pointer:coarse)').matches; } catch { return false; } })();
   // السرعة: ارفع الأرقام لتصبح أبطأ (بالميلي ثانية)
@@ -1739,6 +1742,8 @@
     .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
     .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660)
     .toLowerCase();
+  // (v8.86.1) مقارنة حرفية بعد التطبيع: تُهمل المسافات والشرطات والأقواس فقط
+  const gexact = s => gnorm(s).replace(/[\s\-\u2010-\u2015_()\[\]{}«»"'.,،:]+/g, '');
   const GRADE_ORD = [['اول', 1], ['ثاني', 2], ['ثالث', 3], ['رابع', 4], ['خامس', 5], ['سادس', 6]];
   const GRADE_STAGE = ['متوسط', 'اعداد', 'ابتد', 'ثانو'];      // كلمة المرحلة إن كُتبت داخل قيمة الصف نفسها
   const GRADE_BRANCH = ['علمي', 'ادبي', 'احيائ', 'تطبيق'];   // فرع الصف إن كُتب (الرابع العلمي ...)
@@ -1754,6 +1759,11 @@
 
   function gradeCandidates(v) {
     if (isEmpty(v)) return null;                 // لا صف في موقعك ← لا نختار شيئاً
+    // (v8.86.1) صفوف المهني: يُختار الصف كما هو مكتوب في الاستمارة حرفياً، بلا أي بديل
+    if (/مهني/.test(gnorm(v))) {
+      const want = gexact(v);
+      return [{ label: v, test: txt => gexact(txt) === want }];
+    }
     const n = gradeOrdinal(v);
     if (!n) return [v];                          // نص غير معروف: مطابقة نصية فقط
     const g = gnorm(v);
