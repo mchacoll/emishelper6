@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.86.2
+// @version      8.86.3
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3976,21 +3976,22 @@
           [...document.scripts].forEach(x => x.src && urls.add(x.src));
           try { performance.getEntriesByType('resource').forEach(e => /\.js(\?|$)/.test(e.name) && urls.add(e.name)); } catch { /* ignore */ }
           const same = [...urls].filter(u => { try { return new URL(u).origin === location.origin; } catch { return false; } });
+          /* (v8.96) ملفات صفحات النقل أولاً، ثم البقية */
+          same.sort((x, y) => (/transfer/i.test(y) ? 1 : 0) - (/transfer/i.test(x) ? 1 : 0));
           const eps = new Map();
-          const rx = /["'`]((?:\/?api)?\/?[A-Za-z]*[Tt]ransfer[A-Za-z0-9_/-]*)["'`]/g;
-          for (const u of same.slice(0, 60)) {
+          const rx = /["'`]([A-Za-z0-9_.{}$-]*\/[A-Za-z0-9_./{}$-]*)["'`]/g;
+          for (const u of same.slice(0, 140)) {
+            if (eps.size >= 150) break;
             let txt = '';
             try { txt = await (await fetch(u, { credentials: 'same-origin' })).text(); } catch { continue; }
+            const file = u.split('/').pop().split('?')[0];
             let m;
             while ((m = rx.exec(txt))) {
               const k = m[1];
-              if (eps.has(k) && eps.get(k).length >= 2) continue;
-              const a = Math.max(0, m.index - 260), b = Math.min(txt.length, m.index + k.length + 260);
-              const ctx = txt.slice(a, b).replace(/\s+/g, ' ');
-              const list = eps.get(k) || [];
-              list.push(ctx);
-              eps.set(k, list);
-              if (eps.size > 120) break;
+              if (!/transfer/i.test(k) || /\.(js|css|png|svg|jpg)$/i.test(k) || eps.has(k)) continue;
+              const a = Math.max(0, m.index - 300), b = Math.min(txt.length, m.index + k.length + 300);
+              eps.set(k, { file, ctx: txt.slice(a, b).replace(/\s+/g, ' ') });
+              if (eps.size >= 150) break;
             }
           }
           const fields = [...document.querySelectorAll('input,select,textarea')].filter(e => e.type !== 'password' && e.type !== 'hidden').slice(0, 60).map(e => {
@@ -3998,7 +3999,7 @@
             return { tag: e.tagName.toLowerCase(), type: e.type || '', name: e.name || '', label: clean(String(lab)).slice(0, 60), options: e.tagName === 'SELECT' ? e.options.length : undefined };
           });
           const buttons = [...document.querySelectorAll('button')].map(b => clean(String(b.textContent || ''))).filter(Boolean).slice(0, 40);
-          out({ ok: true, page: location.pathname, scripts: same.length, endpoints: [...eps.entries()].map(([k, v]) => ({ k, ctx: v })), fields, buttons });
+          out({ ok: true, page: location.pathname, scripts: same.length, endpoints: [...eps.entries()].map(([k, v]) => ({ k, file: v.file, ctx: v.ctx })), fields, buttons });
         } catch (e) {
           out({ ok: false, error: (e && e.message) || String(e) });
         }
