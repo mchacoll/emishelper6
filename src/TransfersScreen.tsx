@@ -22,7 +22,7 @@ const ago = (t: number) => {
   return m < 1 ? 'الآن' : m < 60 ? `قبل ${m} دقيقة` : m < 1440 ? `قبل ${Math.round(m / 60)} ساعة` : `قبل ${Math.round(m / 1440)} يوم`;
 };
 
-export function TransfersScreen(props: { st: TrState; onBack: () => void; onRefresh: () => void; onTab: (t: 'in' | 'out') => void; onOpenEmis: () => void }) {
+export function TransfersScreen(props: { st: TrState; onBack: () => void; onRefresh: () => void; onTab: (t: 'in' | 'out') => void; onOpenEmis: () => void; onExplore?: () => void; exploring?: boolean }) {
   const { st } = props;
   const d = st.data;
   const c = trCounts(d);
@@ -100,6 +100,15 @@ export function TransfersScreen(props: { st: TrState; onBack: () => void; onRefr
             فتح EMIS للقبول أو السحب
           </T>
         </Pressable>
+        {props.onExplore ? (
+          <Pressable onPress={props.onExplore} disabled={props.exploring} style={({ pressed }) => [styles.exploreBtn, (pressed || props.exploring) && { opacity: 0.7 }]}>
+            {props.exploring ? <ActivityIndicator size="small" color={colors.navy} /> : <Icon name="magnify-scan" size={18} color={colors.navy} />}
+            <View style={{ flex: 1 }}>
+              <T bold style={{ color: colors.navy, fontSize: 13.5 }}>استكشاف النقل (قراءة فقط)</T>
+              <T style={{ color: colors.muted, fontSize: 11 }}>افتح صفحات النقل في EMIS أولاً دون حفظ، ثم اضغط هنا وأرسل النتيجة</T>
+            </View>
+          </Pressable>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -154,6 +163,7 @@ const styles = themed(() =>
     row: { paddingVertical: 9, gap: 3 },
     rowLine: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
     chip: { borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3, maxWidth: 130 },
-    emisBtn: { flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.navy, borderRadius: 14, paddingVertical: 13, marginTop: 4 },
+    exploreBtn: { flexDirection: ROW, alignItems: 'center', gap: 10, padding: 12, borderRadius: 14, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.navy, marginTop: 4 },
+  emisBtn: { flexDirection: ROW, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.navy, borderRadius: 14, paddingVertical: 13, marginTop: 4 },
   }),
 );

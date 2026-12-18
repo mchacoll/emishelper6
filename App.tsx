@@ -1041,6 +1041,7 @@ function Main() {
             if (m.k === 'emis_rec_v1') return void (str && onRec(str));
             if (m.k === 'emis_staff_v1') return void (str && onStaff(str));
             if (m.k === 'emis_transfers_v1') return void (str && onTransfers(str));
+            if (m.k === 'emis_explore_v1') return void (str && onExplore(str));
             if (m.k === 'emis_one_v1') return void (str && onOne(str));
             if (m.k === 'emis_save_v1') return void (str && onSaveResult(str));
             if (m.k === 'emis_add_v1') return void (str && onAddResult(str));
@@ -1873,6 +1874,34 @@ function Main() {
       }
       emisRef.current?.injectJavaScript('window.__emisTransfers&&window.__emisTransfers();true;');
     });
+  };
+  /* (v8.95) «استكشاف النقل»: قراءة فقط من كود موقع EMIS، والنتيجة تُرسل بالمشاركة */
+  const [exploring, setExploring] = useState(false);
+  const exploreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const runExplore = () => {
+    setExploring(true);
+    if (exploreTimer.current) clearTimeout(exploreTimer.current);
+    exploreTimer.current = setTimeout(() => {
+      setExploring(false);
+      toast('EMIS لا يرد — افتحه وسجّل الدخول ثم أعد المحاولة');
+    }, 60000);
+    emisRef.current?.injectJavaScript('window.__emisExplore&&window.__emisExplore();true;');
+  };
+  const onExplore = (raw: string) => {
+    if (exploreTimer.current) clearTimeout(exploreTimer.current);
+    setExploring(false);
+    let r: { ok?: boolean; error?: string; page?: string; endpoints?: { k: string }[] };
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!r.ok) return void toast(r.error || 'تعذّر الاستكشاف');
+    const n = r.endpoints?.length || 0;
+    Alert.alert('استكشاف النقل', `وُجد ${n} اسم طلب للنقل في كود EMIS (الصفحة: ${r.page || ''}).\nأرسل النتيجة لأبني عليها شاشة النقل. لا تحتوي بيانات طلاب ولا كلمات مرور.`, [
+      { text: 'إغلاق', style: 'cancel' },
+      { text: 'إرسال النتيجة', onPress: () => Share.share({ message: 'استكشاف النقل في EMIS\n' + raw.slice(0, 90000) }).catch(() => {}) },
+    ]);
   };
   const onTransfers = (raw: string) => {
     let r: { ok?: boolean; error?: string; t?: number; school?: string; students?: TrData['students']; staff?: TrData['staff']; errors?: string[] };
@@ -3446,7 +3475,7 @@ function Main() {
         ) : null}
         {tr.visible ? (
           <View style={[styles.stacked, { zIndex: 20.5, elevation: 20.5, backgroundColor: colors.bg }]}>
-            <TransfersScreen st={tr} onBack={() => goHome('home')} onRefresh={loadTransfers} onTab={t => setTr(x => ({ ...x, tab: t }))} onOpenEmis={() => goHome('emis')} />
+            <TransfersScreen st={tr} onBack={() => goHome('home')} onRefresh={loadTransfers} onTab={t => setTr(x => ({ ...x, tab: t }))} onOpenEmis={() => goHome('emis')} onExplore={runExplore} exploring={exploring} />
           </View>
         ) : null}
         {statsOn ? (

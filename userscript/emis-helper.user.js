@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.86.1
+// @version      8.86.2
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3959,6 +3959,46 @@
           const uniq = a => { const k = new Set(); return a.filter(x => (k.has(x.id) ? false : (k.add(x.id), true))); };
           const byDate = (a, b) => (b.pending - a.pending) || String(b.date).localeCompare(String(a.date));
           out({ ok: true, school, students: { in: uniq(sIn).sort(byDate), out: uniq(sOut).sort(byDate) }, staff: { in: uniq(eIn).sort(byDate), out: uniq(eOut).sort(byDate) }, errors });
+        } catch (e) {
+          out({ ok: false, error: (e && e.message) || String(e) });
+        }
+      })();
+      return true;
+    };
+
+    /* (v8.95) «استكشاف النقل» — قراءة فقط: يقرأ من كود موقع EMIS نفسه (ملفات JS المحمّلة في الصفحة) أسماء طلبات النقل
+       وما حولها من أسماء الحقول، وحقول النموذج المفتوح في الصفحة. لا يرسل أي طلب إلى واجهة EMIS، ولا يقرأ بيانات طلاب ولا كلمات مرور. */
+    window.__emisExplore = () => {
+      (async () => {
+        const out = o => gmSet('emis_explore_v1', JSON.stringify({ ...o, t: Date.now() }));
+        try {
+          const urls = new Set();
+          [...document.scripts].forEach(x => x.src && urls.add(x.src));
+          try { performance.getEntriesByType('resource').forEach(e => /\.js(\?|$)/.test(e.name) && urls.add(e.name)); } catch { /* ignore */ }
+          const same = [...urls].filter(u => { try { return new URL(u).origin === location.origin; } catch { return false; } });
+          const eps = new Map();
+          const rx = /["'`]((?:\/?api)?\/?[A-Za-z]*[Tt]ransfer[A-Za-z0-9_/-]*)["'`]/g;
+          for (const u of same.slice(0, 60)) {
+            let txt = '';
+            try { txt = await (await fetch(u, { credentials: 'same-origin' })).text(); } catch { continue; }
+            let m;
+            while ((m = rx.exec(txt))) {
+              const k = m[1];
+              if (eps.has(k) && eps.get(k).length >= 2) continue;
+              const a = Math.max(0, m.index - 260), b = Math.min(txt.length, m.index + k.length + 260);
+              const ctx = txt.slice(a, b).replace(/\s+/g, ' ');
+              const list = eps.get(k) || [];
+              list.push(ctx);
+              eps.set(k, list);
+              if (eps.size > 120) break;
+            }
+          }
+          const fields = [...document.querySelectorAll('input,select,textarea')].filter(e => e.type !== 'password' && e.type !== 'hidden').slice(0, 60).map(e => {
+            const lab = (e.labels && e.labels[0] && e.labels[0].textContent) || e.getAttribute('aria-label') || e.placeholder || e.name || e.id || '';
+            return { tag: e.tagName.toLowerCase(), type: e.type || '', name: e.name || '', label: clean(String(lab)).slice(0, 60), options: e.tagName === 'SELECT' ? e.options.length : undefined };
+          });
+          const buttons = [...document.querySelectorAll('button')].map(b => clean(String(b.textContent || ''))).filter(Boolean).slice(0, 40);
+          out({ ok: true, page: location.pathname, scripts: same.length, endpoints: [...eps.entries()].map(([k, v]) => ({ k, ctx: v })), fields, buttons });
         } catch (e) {
           out({ ok: false, error: (e && e.message) || String(e) });
         }
