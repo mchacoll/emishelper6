@@ -7,9 +7,10 @@
      والافتراضي «سليم» و«لا يوجد رسوب» و«يحق له الاشتراك». اللغة والانتساب لا تُلمس.
    - (8.93) تسجيل الدخول أولاً في صفحة الموقع، ثم شاشة «التجهيز» في التطبيق (الموقع مخفي خلفها وجلسته حيّة)،
      وأيقونة «الموقع الرسمي» تفتح الدفتر نفسه، وشريط الموقع العلوي مخفي.
-   - «حفظ البيانات» يبقى للمستخدم: التطبيق لا يحفظ شيئاً في الدفتر. */
+   - (8.94) «إضافة» تعبّئ ثم تضغط «حفظ البيانات» مباشرة بطلب المستخدم، ولا تحفظ إن لم يثبت حقل مطلوب؛
+     والضغطة المطوّلة تعبئة فقط مع فتح الموقع للمراجعة. */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
@@ -72,7 +73,7 @@ var btn=[].slice.call(document.querySelectorAll('button')).find(function(x){retu
 if(ok&&btn){btn.click();post({t:'prep',ok:true});}else post({t:'prep',ok:false,msg:'لم أجد الجنس أو الفرع أو زر «معلومات الطلبة»'});
 }catch(e){post({t:'prep',ok:false,msg:String(e&&e.message||e)});}})();true;`;
 
-type FillData = { name: string; father: string; gf: string; ggf: string; m1: string; m2: string; year: string; room: string; vision: string; fail: string; reason: string; nat: string; rel: string };
+type FillData = { save: boolean; name: string; father: string; gf: string; ggf: string; m1: string; m2: string; year: string; room: string; vision: string; fail: string; reason: string; nat: string; rel: string };
 /* (8.93) الموقع يعيد رسم النموذج بعد كل تغيير فقد يرجع بعض الحقول (مثل سنة التولد) إلى قيمتها الافتراضية،
    لذا تُعاد التعبئة على مراحل ويُعاد ضبط أي حقل تغيّر، وسنة التولد آخراً. */
 const fillJs = (d: FillData) => `(function(d){try{${HELPERS}
@@ -84,10 +85,25 @@ var spec=[];
 [['الشعبة',d.room,1],['لديه رسوب',d.fail,1],['البصر',d.vision,1],['سبب لا يحق له',d.reason,1],['الجنسية',d.nat,0],['الديانة',d.rel,0],['سنة التولد',d.year,1]].forEach(function(f){if(f[1]||f[2])spec.push({l:f[0],t:f[1],s:1,need:f[2],g:function(){return byLabel(f[0],'select');}});});
 var run=function(){var miss=[];spec.forEach(function(x){var el=x.g();if(!el){miss.push(x.l);return;}if(x.s){var m=opt(el,x.t);if(!m){if(x.need)miss.push(x.l+(x.t?' '+x.t:''));return;}if(el.value!==m.value)setV(el,m.value);}else if(el.value!==x.v)setV(el,x.v);});return miss;};
 run();setTimeout(run,600);setTimeout(run,1400);
-setTimeout(function(){var miss=run();spec.forEach(function(x){if(!x.s&&!x.v)miss.push(x.l+' (فارغ في EMIS)');});
+setTimeout(function(){var miss=run();var empty=[];spec.forEach(function(x){if(!x.s&&!x.v)empty.push(x.l+' (فارغ في EMIS)');});
 var sv=[].slice.call(document.querySelectorAll('button')).find(function(x){return N(x.textContent).indexOf('حفظ البيانات')>=0;});
 if(sv)sv.scrollIntoView({block:'center'});
-post({t:'fill',ok:true,miss:miss});},2400);
+if(!d.save){post({t:'fill',ok:true,miss:miss.concat(empty)});return;}
+/* (8.94) الإضافة مباشرة: لا يُضغط الحفظ إلا إذا ثبتت كل الحقول المطلوبة */
+if(miss.length||empty.length){post({t:'fill',ok:true,saved:false,miss:miss.concat(empty),msg:'لم يُضف: '+miss.concat(empty).join('، ')});return;}
+if(!sv||sv.disabled){post({t:'fill',ok:false,saved:false,msg:'عُبّئ ولم يُضف: الحفظ غير مفتوح في الدفتر الآن (أو اضغط «تجهيز الصفحة» أولاً)'});return;}
+var lastP=function(){var p=[].slice.call(document.querySelectorAll('p,div,span')).find(function(e){return !e.children.length&&N(e.textContent).indexOf('اخر طالب مضاف')>=0;});return p?N(p.textContent):'';};
+var rows=function(){return document.querySelectorAll('table tbody tr').length;};
+var swal=function(){var t=document.querySelector('.swal2-popup .swal2-title,.swal2-title,.toast-message,.alert-danger,.alert-success');return t&&t.offsetParent!==null?N(t.textContent):'';};
+var b0=lastP(),r0=rows(),confirmed=false;
+sv.click();
+var n=0;var iv=setInterval(function(){n++;var sw=swal();var cb=document.querySelector('.swal2-confirm');
+if(sw&&cb&&cb.offsetParent!==null&&!confirmed&&/متاكد|تاكيد|هل تريد/.test(sw)){confirmed=true;cb.click();return;}
+var nm=N(d.name);var changed=(lastP()&&lastP()!==b0&&lastP().indexOf(nm)>=0)||rows()>r0;
+if(changed||/تم|نجاح|بنجاح/.test(sw)){clearInterval(iv);if(cb&&cb.offsetParent!==null)cb.click();post({t:'fill',ok:true,saved:true,miss:[]});return;}
+if(sw&&/خطا|فشل|موجود|مسبق|يرجى|مطلوب/.test(sw)){clearInterval(iv);if(cb&&cb.offsetParent!==null)cb.click();post({t:'fill',ok:false,saved:false,msg:'الموقع: '+sw});return;}
+if(n>=16){clearInterval(iv);post({t:'fill',ok:true,saved:null,msg:sw?'الموقع: '+sw:'ضُغط الحفظ ولم أتأكد من الإضافة — راجعه في «الموقع الرسمي»'});}
+},500);},2400);
 }catch(e){post({t:'fill',ok:false,msg:String(e&&e.message||e)});}})(${JSON.stringify(d)});true;`;
 
 /* حالة الدخول وإخفاء شريط الموقع العلوي: عند كل تحميل للصفحة */
@@ -101,7 +117,7 @@ fetch('/studentssch',{credentials:'include',cache:'no-store'}).then(function(r){
 ['mousemove','keydown','touchstart'].forEach(function(t){try{document.dispatchEvent(new Event(t,{bubbles:true}))}catch(e){}});
 }catch(e){}})();true;`;
 
-type Msg = { __daftar?: number; t?: string; ok?: boolean; nav?: boolean; msg?: string; miss?: string[]; out?: boolean; net?: boolean; signed?: boolean; login?: boolean };
+type Msg = { __daftar?: number; t?: string; ok?: boolean; saved?: boolean | null; nav?: boolean; msg?: string; miss?: string[]; out?: boolean; net?: boolean; signed?: boolean; login?: boolean };
 type Mode = 'prep' | 'site';
 
 export function DaftarScreen(props: { state: DaftarState; onClose: () => void; onReload: () => void }) {
@@ -136,6 +152,8 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
   const [last, setLast] = useState<{ name: string; msg: string; ok: boolean } | null>(null);
   const [alive, setAlive] = useState<number>(0);
   const pendingPrep = useRef(false);
+  const fillId = useRef<number | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
   const autoPrep = useRef(false);
   const st = styles;
 
@@ -223,17 +241,38 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
       setPrepared(m.ok ? `${gender} · ${branch}` : '');
     }
     if (m.t === 'fill') {
+      const id = fillId.current;
+      if (m.saved === true && id != null) setFilled(f => new Set(f).add(id));
       setLast(l => ({
         name: l?.name || '',
-        ok: !!m.ok,
-        msg: m.ok ? (m.miss?.length ? `تحقّق من: ${m.miss.join('، ')}` : 'راجع الحقول ثم اضغط «حفظ البيانات»') : m.msg || 'تعذّرت التعبئة',
+        ok: m.saved === true || (m.saved === undefined && !!m.ok),
+        msg:
+          m.saved === true
+            ? 'أُضيف إلى الدفتر'
+            : m.msg || (m.ok ? (m.miss?.length ? `تحقّق من: ${m.miss.join('، ')}` : 'راجع الحقول ثم اضغط «حفظ البيانات»') : 'تعذّرت التعبئة'),
       }));
+      setBusy(null);
     }
   };
 
-  const fill = (r: RosterRow) => {
+  /* (8.94) «إضافة»: تعبئة ثم حفظ مباشرة وأنت في شاشة التجهيز؛ ضغطة مطوّلة = تعبئة فقط وفتح الموقع للمراجعة */
+  const fill = (r: RosterRow, save = true) => {
+    if (busy != null) return;
+    if (save && filled.has(r.id)) {
+      Alert.alert('أُضيف من قبل', `${studentName(r, true)} أُضيف إلى الدفتر. إضافته مرة ثانية؟`, [
+        { text: 'لا', style: 'cancel' },
+        { text: 'إضافة', onPress: () => doFill(r, true) },
+      ]);
+      return;
+    }
+    doFill(r, save);
+  };
+  const doFill = (r: RosterRow, save: boolean) => {
+    fillId.current = r.id;
+    setBusy(save ? r.id : null);
     web.current?.injectJavaScript(
       fillJs({
+        save,
         name: r.name || '',
         father: r.father || '',
         gf: r.gf || '',
@@ -247,9 +286,8 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
         rel: r.relText || '',
       }),
     );
-    setFilled(f => new Set(f).add(r.id));
-    setLast({ name: studentName(r, true), msg: 'جارٍ التعبئة…', ok: true });
-    setMode('site');
+    setLast({ name: studentName(r, true), msg: save ? 'جارٍ التعبئة والإضافة…' : 'جارٍ التعبئة…', ok: true });
+    if (!save) setMode('site');
   };
 
   const toggle = (id: number) =>
@@ -381,7 +419,7 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
                 <View style={{ flexDirection: ROW, gap: 8 }}>
                   {stat(list.length, 'طالب', colors.navy)}
                   {stat(sel.size, 'محدد', colors.purple)}
-                  {stat(doneCount, 'عُبّئ', colors.green)}
+                  {stat(doneCount, 'أُضيف', colors.green)}
                 </View>
               </View>
               {s.loading ? (
@@ -452,10 +490,14 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
                         <Pressable hitSlop={6} onPress={() => setOptFor(r)} style={st.iconBtn} accessibilityLabel="خيارات الطالب">
                           <MaterialCommunityIcons name="tune-variant" size={18} color={isDef(o) ? colors.navy : colors.red} />
                         </Pressable>
-                        <Pressable onPress={() => fill(r)} style={[st.fillBtn, done && st.fillDone]}>
-                          <T bold style={{ fontSize: 12, color: done ? colors.green : '#fff' }}>
-                            {done ? 'إعادة' : 'تعبئة'}
-                          </T>
+                        <Pressable onPress={() => fill(r)} onLongPress={() => fill(r, false)} disabled={busy != null} style={[st.fillBtn, done && st.fillDone, busy != null && busy !== r.id && { opacity: 0.5 }]}>
+                          {busy === r.id ? (
+                            <ActivityIndicator size="small" color="#fff" />
+                          ) : (
+                            <T bold style={{ fontSize: 12, color: done ? colors.green : '#fff' }}>
+                              {done ? 'أُضيف ✓' : 'إضافة'}
+                            </T>
+                          )}
                         </Pressable>
                         <MaterialCommunityIcons name={on ? 'checkbox-marked-circle' : 'checkbox-blank-circle-outline'} size={22} color={on ? colors.navy : colors.track} />
                       </Pressable>
@@ -463,7 +505,21 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
                   }}
                 />
               )}
-              <T style={{ fontSize: 10, color: colors.muted, textAlign: 'center', padding: 6 }}>التطبيق يعبّئ الحقول فقط، والحفظ في الدفتر بيدك</T>
+              {last ? (
+                <View style={st.lastBar}>
+                  {busy != null ? <ActivityIndicator size="small" color={colors.navy} /> : <MaterialCommunityIcons name={last.ok ? 'check-circle' : 'alert-circle'} size={20} color={last.ok ? colors.green : colors.red} />}
+                  <View style={{ flex: 1 }}>
+                    <T bold style={{ fontSize: 13 }} numberOfLines={1}>
+                      {last.name}
+                    </T>
+                    <T style={{ fontSize: 11, color: last.ok ? colors.muted : colors.red }} numberOfLines={3}>
+                      {last.msg}
+                    </T>
+                  </View>
+                  <Button compact kind="ghost" icon="web" label="مراجعة" onPress={() => setMode('site')} />
+                </View>
+              ) : null}
+              <T style={{ fontSize: 10, color: colors.muted, textAlign: 'center', padding: 6 }}>«إضافة» تعبّئ الطالب وتحفظه في الدفتر مباشرة · ضغطة مطوّلة: تعبئة فقط للمراجعة</T>
             </View>
           ) : null}
         </View>
