@@ -1041,7 +1041,7 @@ function Main() {
             if (m.k === 'emis_rec_v1') return void (str && onRec(str));
             if (m.k === 'emis_staff_v1') return void (str && onStaff(str));
             if (m.k === 'emis_transfers_v1') return void (str && onTransfers(str));
-            if (m.k === 'emis_explore_v1') return void (str && onExplore(str));
+            if (m.k === 'emis_dry_v1') return void (str && onDry(str));
             if (m.k === 'emis_one_v1') return void (str && onOne(str));
             if (m.k === 'emis_save_v1') return void (str && onSaveResult(str));
             if (m.k === 'emis_add_v1') return void (str && onAddResult(str));
@@ -1875,33 +1875,63 @@ function Main() {
       emisRef.current?.injectJavaScript('window.__emisTransfers&&window.__emisTransfers();true;');
     });
   };
-  /* (v8.95) «استكشاف النقل»: قراءة فقط من كود موقع EMIS، والنتيجة تُرسل بالمشاركة */
-  const [exploring, setExploring] = useState(false);
-  const exploreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const runExplore = () => {
-    setExploring(true);
-    if (exploreTimer.current) clearTimeout(exploreTimer.current);
-    exploreTimer.current = setTimeout(() => {
-      setExploring(false);
+  /* (v8.97) «تجربة الحفظ دون إرسال»: «حفظ» في نموذج النقل يُوقف داخل الهاتف ولا يصل إلى EMIS،
+     ويُحفظ شكل الطلب (أسماء الحقول وأنواع القيم فقط) لبناء النقل من التطبيق */
+  const [dryState, setDryState] = useState<'off' | 'starting' | 'armed' | 'captured'>('off');
+  const dryRaw = useRef('');
+  const dryRef = useRef<'off' | 'starting' | 'armed' | 'captured'>('off');
+  dryRef.current = dryState;
+  const dryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shareDry = () => Share.share({ message: 'تجربة الحفظ دون إرسال (EMIS)\n' + dryRaw.current.slice(0, 90000) }).catch(() => {});
+  const runDry = () => {
+    if (dryState === 'armed' || dryState === 'captured') {
+      Alert.alert('إنهاء التجربة', 'بعد الإنهاء يعود «حفظ» في EMIS يعمل عادياً. اضغط «إلغاء» في نموذج النقل أولاً إن كان مفتوحاً.', [
+        { text: 'رجوع', style: 'cancel' },
+        {
+          text: 'إنهاء وإرسال النتيجة',
+          onPress: () => {
+            emisRef.current?.injectJavaScript('window.__emisDryStop&&window.__emisDryStop();true;');
+            setDryState('off');
+            if (dryRaw.current) shareDry();
+          },
+        },
+      ]);
+      return;
+    }
+    setDryState('starting');
+    if (dryTimer.current) clearTimeout(dryTimer.current);
+    dryTimer.current = setTimeout(() => {
+      setDryState('off');
       toast('EMIS لا يرد — افتحه وسجّل الدخول ثم أعد المحاولة');
-    }, 60000);
-    emisRef.current?.injectJavaScript('window.__emisExplore&&window.__emisExplore();true;');
+    }, 30000);
+    emisRef.current?.injectJavaScript('window.__emisDryStart&&window.__emisDryStart();true;');
   };
-  const onExplore = (raw: string) => {
-    if (exploreTimer.current) clearTimeout(exploreTimer.current);
-    setExploring(false);
-    let r: { ok?: boolean; error?: string; page?: string; endpoints?: { k: string }[] };
+  const onDry = (raw: string) => {
+    let r: { state?: string; error?: string; blocked?: { api?: boolean }[] };
     try {
       r = JSON.parse(raw);
     } catch {
       return;
     }
-    if (!r.ok) return void toast(r.error || 'تعذّر الاستكشاف');
-    const n = r.endpoints?.length || 0;
-    Alert.alert('استكشاف النقل', `وُجد ${n} اسم طلب للنقل في كود EMIS (الصفحة: ${r.page || ''}).\nأرسل النتيجة لأبني عليها شاشة النقل. لا تحتوي بيانات طلاب ولا كلمات مرور.`, [
-      { text: 'إغلاق', style: 'cancel' },
-      { text: 'إرسال النتيجة', onPress: () => Share.share({ message: 'استكشاف النقل في EMIS\n' + raw.slice(0, 90000) }).catch(() => {}) },
-    ]);
+    if (dryTimer.current) clearTimeout(dryTimer.current);
+    dryRaw.current = raw;
+    if (r.state === 'failed') {
+      setDryState('off');
+      Alert.alert('لم تبدأ التجربة', r.error || 'لم أستطع التأكد من إيقاف الحفظ. لا تضغط «حفظ» في EMIS.');
+    } else if (r.state === 'armed') {
+      if (dryRef.current === 'starting')
+        Alert.alert('التجربة تعمل', 'افتح EMIS ← النقل ← «جديد»، املأ النموذج دون مرفقات، واضغط «حفظ».\n\nلن يصل شيء إلى EMIS، وسيظهر شريط أحمر أسفل الصفحة طوال التجربة. إن لم يظهر الشريط الأحمر فلا تضغط «حفظ».', [{ text: 'حسناً', onPress: () => goHomeRef.current('emis') }]);
+      if (dryRef.current !== 'captured') setDryState('armed');
+    } else if (r.state === 'captured') {
+      setDryState('captured');
+      Alert.alert('التُقط الحفظ ولم يُرسل', 'لم يصل شيء إلى EMIS. اضغط «إلغاء» في نموذج النقل، ثم أرسل النتيجة. لا تحتوي أسماء ولا أرقاماً ولا كلمات مرور.', [
+        { text: 'لاحقاً', style: 'cancel' },
+        { text: 'إرسال النتيجة', onPress: shareDry },
+      ]);
+    } else if (r.state === 'expired') {
+      setDryState('off');
+      toast('انتهت التجربة — «حفظ» في EMIS يعمل عادياً الآن');
+    } else if (r.state === 'stopped') setDryState('off');
   };
   const onTransfers = (raw: string) => {
     let r: { ok?: boolean; error?: string; t?: number; school?: string; students?: TrData['students']; staff?: TrData['staff']; errors?: string[] };
@@ -3475,7 +3505,7 @@ function Main() {
         ) : null}
         {tr.visible ? (
           <View style={[styles.stacked, { zIndex: 20.5, elevation: 20.5, backgroundColor: colors.bg }]}>
-            <TransfersScreen st={tr} onBack={() => goHome('home')} onRefresh={loadTransfers} onTab={t => setTr(x => ({ ...x, tab: t }))} onOpenEmis={() => goHome('emis')} onExplore={runExplore} exploring={exploring} />
+            <TransfersScreen st={tr} onBack={() => goHome('home')} onRefresh={loadTransfers} onTab={t => setTr(x => ({ ...x, tab: t }))} onOpenEmis={() => goHome('emis')} onDry={runDry} dryState={dryState} />
           </View>
         ) : null}
         {statsOn ? (

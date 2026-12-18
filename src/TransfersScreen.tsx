@@ -22,7 +22,7 @@ const ago = (t: number) => {
   return m < 1 ? 'الآن' : m < 60 ? `قبل ${m} دقيقة` : m < 1440 ? `قبل ${Math.round(m / 60)} ساعة` : `قبل ${Math.round(m / 1440)} يوم`;
 };
 
-export function TransfersScreen(props: { st: TrState; onBack: () => void; onRefresh: () => void; onTab: (t: 'in' | 'out') => void; onOpenEmis: () => void; onExplore?: () => void; exploring?: boolean }) {
+export function TransfersScreen(props: { st: TrState; onBack: () => void; onRefresh: () => void; onTab: (t: 'in' | 'out') => void; onOpenEmis: () => void; onDry?: () => void; dryState?: 'off' | 'starting' | 'armed' | 'captured' }) {
   const { st } = props;
   const d = st.data;
   const c = trCounts(d);
@@ -100,12 +100,16 @@ export function TransfersScreen(props: { st: TrState; onBack: () => void; onRefr
             فتح EMIS للقبول أو السحب
           </T>
         </Pressable>
-        {props.onExplore ? (
-          <Pressable onPress={props.onExplore} disabled={props.exploring} style={({ pressed }) => [styles.exploreBtn, (pressed || props.exploring) && { opacity: 0.7 }]}>
-            {props.exploring ? <ActivityIndicator size="small" color={colors.navy} /> : <Icon name="magnify-scan" size={18} color={colors.navy} />}
+        {props.onDry ? (
+          <Pressable onPress={props.onDry} disabled={props.dryState === 'starting'} style={({ pressed }) => [styles.exploreBtn, props.dryState !== 'off' && props.dryState && { borderColor: colors.red, borderStyle: 'solid' }, (pressed || props.dryState === 'starting') && { opacity: 0.7 }]}>
+            {props.dryState === 'starting' ? <ActivityIndicator size="small" color={colors.navy} /> : <Icon name={props.dryState === 'armed' || props.dryState === 'captured' ? 'stop-circle-outline' : 'test-tube'} size={18} color={props.dryState === 'armed' || props.dryState === 'captured' ? colors.red : colors.navy} />}
             <View style={{ flex: 1 }}>
-              <T bold style={{ color: colors.navy, fontSize: 13.5 }}>استكشاف النقل (قراءة فقط)</T>
-              <T style={{ color: colors.muted, fontSize: 11 }}>افتح صفحات النقل في EMIS أولاً دون حفظ، ثم اضغط هنا وأرسل النتيجة</T>
+              <T bold style={{ color: props.dryState === 'armed' || props.dryState === 'captured' ? colors.red : colors.navy, fontSize: 13.5 }}>
+                {props.dryState === 'captured' ? 'التُقط الحفظ — إنهاء التجربة وإرسال النتيجة' : props.dryState === 'armed' ? 'التجربة تعمل — إنهاء التجربة' : 'تجربة الحفظ دون إرسال'}
+              </T>
+              <T style={{ color: colors.muted, fontSize: 11 }}>
+                {props.dryState === 'armed' || props.dryState === 'captured' ? '«حفظ» في EMIS لا يُرسل الآن' : 'املأ نموذج النقل في EMIS واضغط «حفظ»، فيُوقف الطلب في الهاتف ولا يصل إلى EMIS'}
+              </T>
             </View>
           </Pressable>
         ) : null}

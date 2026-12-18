@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.86.3
+// @version      8.87.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3966,44 +3966,176 @@
       return true;
     };
 
-    /* (v8.95) «استكشاف النقل» — قراءة فقط: يقرأ من كود موقع EMIS نفسه (ملفات JS المحمّلة في الصفحة) أسماء طلبات النقل
-       وما حولها من أسماء الحقول، وحقول النموذج المفتوح في الصفحة. لا يرسل أي طلب إلى واجهة EMIS، ولا يقرأ بيانات طلاب ولا كلمات مرور. */
-    window.__emisExplore = () => {
-      (async () => {
-        const out = o => gmSet('emis_explore_v1', JSON.stringify({ ...o, t: Date.now() }));
-        try {
-          const urls = new Set();
-          [...document.scripts].forEach(x => x.src && urls.add(x.src));
-          try { performance.getEntriesByType('resource').forEach(e => /\.js(\?|$)/.test(e.name) && urls.add(e.name)); } catch { /* ignore */ }
-          const same = [...urls].filter(u => { try { return new URL(u).origin === location.origin; } catch { return false; } });
-          /* (v8.96) ملفات صفحات النقل أولاً، ثم البقية */
-          same.sort((x, y) => (/transfer/i.test(y) ? 1 : 0) - (/transfer/i.test(x) ? 1 : 0));
-          const eps = new Map();
-          const rx = /["'`]([A-Za-z0-9_.{}$-]*\/[A-Za-z0-9_./{}$-]*)["'`]/g;
-          for (const u of same.slice(0, 140)) {
-            if (eps.size >= 150) break;
-            let txt = '';
-            try { txt = await (await fetch(u, { credentials: 'same-origin' })).text(); } catch { continue; }
-            const file = u.split('/').pop().split('?')[0];
-            let m;
-            while ((m = rx.exec(txt))) {
-              const k = m[1];
-              if (!/transfer/i.test(k) || /\.(js|css|png|svg|jpg)$/i.test(k) || eps.has(k)) continue;
-              const a = Math.max(0, m.index - 300), b = Math.min(txt.length, m.index + k.length + 300);
-              eps.set(k, { file, ctx: txt.slice(a, b).replace(/\s+/g, ' ') });
-              if (eps.size >= 150) break;
-            }
+    /* (v8.97) «تجربة الحفظ دون إرسال»: أي حفظ في EMIS يُوقف داخل الهاتف ولا يصل إلى EMIS.
+       الطلب الموقوف يُسجَّل بأسماء حقوله وأنواع قيمه فقط (لا أسماء ولا أرقام ولا كلمات مرور).
+       طلبات القراءة (البحث عن المدارس والمعلمين والجهات) تمر كالعادة وتُسجَّل عناوينها وشكل نتيجتها. */
+    const DRY_KEY = 'emis_dry_v1';
+    const DRY_SS = 'emis_dry_on';
+    const dry = window.__emisDry || (window.__emisDry = { on: false, until: 0, blocked: [], reads: [], hooked: false, probe: 0 });
+    const dryOn = () => dry.on && Date.now() < dry.until;
+    const dryPath = u => {
+      try {
+        const x = new URL(String(u || ''), location.href);
+        if (x.origin !== location.origin) return null;
+        return { path: x.pathname.replace(/\/\d{3,}(?=\/|$)/g, '/{n}'), qs: [...x.searchParams.keys()] };
+      } catch { return null; }
+    };
+    const shapeOf = (v, d = 0) => {
+      if (v === null || v === undefined) return null;
+      if (typeof v === 'boolean') return v;
+      if (typeof v === 'number') return Number.isInteger(v) && v >= 0 && v < 100 ? v : 'رقم';
+      if (typeof v === 'string') {
+        if (/^\d{4}-\d{2}-\d{2}/.test(v)) return 'تاريخ';
+        if (/^[A-Za-z_]{1,24}$/.test(v)) return v;
+        if (/^\d{1,2}$/.test(v)) return v;
+        return 'نص';
+      }
+      if (d > 4) return '…';
+      if (Array.isArray(v)) return v.length ? [shapeOf(v[0], d + 1), 'عدد ' + v.length] : [];
+      if (typeof v === 'object') {
+        const o = {};
+        for (const k of Object.keys(v).slice(0, 60)) o[k] = /pass|token|secret|otp/i.test(k) ? 'محجوب' : shapeOf(v[k], d + 1);
+        return o;
+      }
+      return typeof v;
+    };
+    const bodyShape = b => {
+      if (b == null) return null;
+      if (typeof b === 'string') { try { return shapeOf(JSON.parse(b)); } catch { return 'نص غير JSON (' + b.length + ')'; } }
+      if (typeof FormData !== 'undefined' && b instanceof FormData) {
+        const o = {};
+        for (const [k, v] of b.entries()) o[k] = /pass|token/i.test(k) ? 'محجوب' : (typeof v === 'string' ? shapeOf(v) : 'ملف');
+        return { FormData: o };
+      }
+      if (typeof URLSearchParams !== 'undefined' && b instanceof URLSearchParams) return { form: [...b.keys()] };
+      return typeof b;
+    };
+    // طلب كتابة يُسمح به أثناء التجربة: قراءة بطريقة POST (بحث/جلب قوائم) أو تجديد الدخول فقط. كل ما عداه يُوقف.
+    const READ_SEG = /^(get|search|list|find|filter|lookup|select|paged|page|query|count|export|load|tree)/i;
+    const WRITE_WORD = /(create|save|insert|update|edit|delete|remove|approve|accept|reject|submit|cancel|add|transferstudent|transferemployee|upload|attach)/i;
+    const dryAllow = (m, p) => {
+      if (/^(GET|HEAD|OPTIONS)$/.test(m)) return true;
+      if (m !== 'POST') return false;
+      if (/\/(account|auth|token|refresh)/i.test(p)) return true;
+      const last = p.split('/').filter(Boolean).filter(s => s !== '{n}' && !/^(internal|external)$/i.test(s)).pop() || '';
+      return READ_SEG.test(last) && !WRITE_WORD.test(last.replace(READ_SEG, ''));
+    };
+    const dryInteresting = p => /transfer|school|center|entit|employee|teacher|structure|selectoption|grade|class|student|section/i.test(p);
+    const dryPublish = (state, extra) => gmSet(DRY_KEY, JSON.stringify({ state, on: dryOn(), blocked: dry.blocked, reads: dry.reads, t: Date.now(), ...(extra || {}) }));
+    const dryBanner = show => {
+      let b = document.getElementById('emis-dry-banner');
+      if (!show) { if (b) b.remove(); return; }
+      if (!b) {
+        b = mk('div', 'position:fixed;left:0;right:0;bottom:0;z-index:2147483646;background:#c0392b;color:#fff;text-align:center;padding:8px 6px;font:bold 13px Tahoma,Arial,sans-serif;direction:rtl;');
+        b.id = 'emis-dry-banner';
+        (document.body || document.documentElement).appendChild(b);
+      }
+      b.textContent = dry.captured ? '🧪 التُقط الحفظ ولم يُرسل. اضغط «إلغاء» في النموذج، ثم أنهِ التجربة من التطبيق' : '🧪 تجربة: «حفظ» لا يُرسل إلى EMIS (15 دقيقة)';
+    };
+    const dryRecordRead = (m, u, body, text) => {
+      if (!dryOn()) return;
+      const p = dryPath(u);
+      if (!p || !dryInteresting(p.path) || dry.reads.length >= 40) return;
+      const key = m + ' ' + p.path;
+      if (dry.reads.some(r => r.key === key)) return;
+      let resp = null;
+      try { resp = shapeOf(JSON.parse(text)); } catch { /* ignore */ }
+      dry.reads.push({ key, method: m, path: p.path, query: p.qs, body: bodyShape(body), resp });
+      dryPublish('armed');
+    };
+    const dryBlock = (m, u, body) => {
+      const p = dryPath(u) || { path: String(u || '').slice(0, 120), qs: [] };
+      if (/__emis_dry_probe/.test(p.path)) { dry.probe++; return; }
+      const api = /\/api\//i.test(p.path);
+      if (dry.blocked.length < 20) dry.blocked.push({ method: m, path: p.path, query: p.qs, body: bodyShape(body), api, page: location.pathname.replace(/\/\d{3,}(?=\/|$)/g, '/{n}') });
+      // تبقى الحماية قائمة بعد الالتقاط (لو ضُغط «حفظ» مرة ثانية لا يُرسل أيضاً) حتى تُنهى التجربة من التطبيق
+      if (api) { dry.captured = true; dryBanner(true); dryPublish('captured'); }
+    };
+    const dryHook = () => {
+      if (dry.hooked) return;
+      dry.hooked = true;
+      const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
+      dry.xo = function (m, u) { this.__dry = { m: String(m || 'GET').toUpperCase(), u: String(u || '') }; return XO.apply(this, arguments); };
+      dry.xs = function (b) {
+        const r = this.__dry;
+        if (r && dryOn()) {
+          const p = dryPath(r.u);
+          if (p && !dryAllow(r.m, p.path)) {
+            dryBlock(r.m, r.u, b);
+            const x = this;
+            setTimeout(() => { try { x.abort(); } catch { /* ignore */ } }, 0);
+            return undefined;
           }
-          const fields = [...document.querySelectorAll('input,select,textarea')].filter(e => e.type !== 'password' && e.type !== 'hidden').slice(0, 60).map(e => {
-            const lab = (e.labels && e.labels[0] && e.labels[0].textContent) || e.getAttribute('aria-label') || e.placeholder || e.name || e.id || '';
-            return { tag: e.tagName.toLowerCase(), type: e.type || '', name: e.name || '', label: clean(String(lab)).slice(0, 60), options: e.tagName === 'SELECT' ? e.options.length : undefined };
-          });
-          const buttons = [...document.querySelectorAll('button')].map(b => clean(String(b.textContent || ''))).filter(Boolean).slice(0, 40);
-          out({ ok: true, page: location.pathname, scripts: same.length, endpoints: [...eps.entries()].map(([k, v]) => ({ k, file: v.file, ctx: v.ctx })), fields, buttons });
-        } catch (e) {
-          out({ ok: false, error: (e && e.message) || String(e) });
+          if (p) this.addEventListener('load', () => { try { dryRecordRead(r.m, r.u, b, this.responseType === '' || this.responseType === 'text' ? this.responseText : JSON.stringify(this.response)); } catch { /* ignore */ } });
         }
-      })();
+        return XS.apply(this, arguments);
+      };
+      XMLHttpRequest.prototype.open = dry.xo;
+      XMLHttpRequest.prototype.send = dry.xs;
+      const F = window.fetch;
+      dry.f = function (input, init) {
+        if (dryOn()) {
+          const u = typeof input === 'string' ? input : (input && input.url) || '';
+          const m = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+          const p = dryPath(u);
+          if (p && !dryAllow(m, p.path)) {
+            dryBlock(m, u, init && init.body);
+            return Promise.reject(new TypeError('تجربة: لم يُرسل الحفظ إلى EMIS'));
+          }
+          if (p) {
+            return F.apply(this, arguments).then(res => {
+              try { res.clone().text().then(t => dryRecordRead(m, u, init && init.body, t)).catch(() => {}); } catch { /* ignore */ }
+              return res;
+            });
+          }
+        }
+        return F.apply(this, arguments);
+      };
+      window.fetch = dry.f;
+      try { if (navigator.sendBeacon) { const SB = navigator.sendBeacon.bind(navigator); navigator.sendBeacon = (u, d) => (dryOn() ? false : SB(u, d)); } } catch { /* ignore */ }
+    };
+    // التحقق قبل التشغيل: يجب أن يُوقف طلب تجريبي فعلاً، وإلا لا تبدأ التجربة
+    const dryVerify = async () => {
+      if (XMLHttpRequest.prototype.send !== dry.xs || XMLHttpRequest.prototype.open !== dry.xo || window.fetch !== dry.f) return false;
+      const before = dry.probe;
+      try { const x = new XMLHttpRequest(); x.open('POST', '/api/__emis_dry_probe/create'); x.send('{}'); } catch { /* ignore */ }
+      try { await window.fetch('/api/__emis_dry_probe/create', { method: 'POST', body: '{}' }); } catch { /* متوقع */ }
+      return dry.probe === before + 2;
+    };
+    const dryArm = async (until, fresh) => {
+      dryHook();
+      if (fresh) { dry.blocked = []; dry.reads = []; dry.captured = false; }
+      dry.on = true;
+      dry.until = until;
+      const ok = await dryVerify();
+      if (!ok) {
+        dry.on = false;
+        try { sessionStorage.removeItem(DRY_SS); } catch { /* ignore */ }
+        dryBanner(false);
+        dryPublish('failed', { error: 'لم أستطع التأكد من إيقاف الحفظ، فلم تبدأ التجربة. لا تضغط «حفظ».' });
+        return;
+      }
+      try { sessionStorage.setItem(DRY_SS, String(until)); } catch { /* ignore */ }
+      dryBanner(true);
+      dryPublish('armed');
+    };
+    // بقاء الحماية بعد إعادة تحميل الصفحة أثناء التجربة
+    try { const u = +sessionStorage.getItem(DRY_SS); if (u > Date.now()) dryArm(u, false); } catch { /* ignore */ }
+    setInterval(() => {
+      if (!dry.on) return;
+      if (Date.now() >= dry.until) { dry.on = false; try { sessionStorage.removeItem(DRY_SS); } catch { /* ignore */ } dryBanner(false); dryPublish('expired'); return; }
+      // إن استبدل شيء آخر طرق الإرسال: نعيد الحماية فوراً
+      if (XMLHttpRequest.prototype.send !== dry.xs) XMLHttpRequest.prototype.send = dry.xs;
+      if (XMLHttpRequest.prototype.open !== dry.xo) XMLHttpRequest.prototype.open = dry.xo;
+      if (window.fetch !== dry.f) window.fetch = dry.f;
+      if (!document.getElementById('emis-dry-banner')) dryBanner(true);
+    }, 300);
+    window.__emisDryStart = () => { dryArm(Date.now() + 15 * 60 * 1000, true); return true; };
+    window.__emisDryStop = () => {
+      dry.on = false;
+      try { sessionStorage.removeItem(DRY_SS); } catch { /* ignore */ }
+      dryBanner(false);
+      dryPublish('stopped');
       return true;
     };
 
