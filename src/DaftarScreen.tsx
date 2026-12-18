@@ -3,11 +3,11 @@
    - إبقاء الدخول: كل دقيقة طلب خفيف للموقع (لا يُعاد تحميل الصفحة) حتى لا يخرج بعد 10 دقائق بلا نشاط.
    - الجنس والفرع من المدرسة والصف في EMIS (قابلة للتغيير)، ثم «معلومات الطلبة» تلقائياً.
    - التعبئة من EMIS: الأسماء الستة وسنة التولد (السنة فقط) والشعبة، والجنسية والديانة إن طابقتا القائمة،
-     و«لديه رسوب» حسب مفتاح «راسب»، و«سبب لا يحق له» حسب اختيار المستخدم لكل طالب في التطبيق
-     (الافتراضي «يحق له الاشتراك»). البصر واللغة والانتساب لا تُلمس.
+     و«خيارات» لكل طالب (أو للمحددين معاً بعد «تحديد الكل»): البصر ولديه رسوب وسبب لا يحق له،
+     والافتراضي «سليم» و«لا يوجد رسوب» و«يحق له الاشتراك». اللغة والانتساب لا تُلمس.
    - «حفظ البيانات» يبقى للمستخدم: التطبيق لا يحفظ شيئاً في الدفتر. */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
@@ -19,6 +19,9 @@ import { Button, IconButton, T } from './ui';
 export const DAFTAR_URL = 'https://edustd.ur.gov.iq/studentssch';
 const KEEP_ALIVE_MS = 60 * 1000;
 /* خيارات «سبب لا يحق له» كما في الدفتر (2026-12) */
+export const VISION = ['سليم', 'بصير'];
+export const FAILS = ['لا يوجد رسوب', 'راسب مسبقاً'];
+type Opts = { vision: string; fail: string; reason: string };
 export const REASONS = ['يحق له الاشتراك', 'راسب سعي سنوي', 'راسب بالغياب', 'تارك', 'منقول', 'مؤجل', 'المواليد', 'محاولات', 'ادرج سهواً', 'انتساب لم يمتحن', 'مفصول'];
 
 export type DaftarState = { visible: boolean; loading: boolean; error?: string; rows: RosterRow[]; school: string };
@@ -64,7 +67,7 @@ var btn=[].slice.call(document.querySelectorAll('button')).find(function(x){retu
 if(ok&&btn){btn.click();post({t:'prep',ok:true});}else post({t:'prep',ok:false,msg:'لم أجد الجنس أو الفرع أو زر «معلومات الطلبة»'});
 }catch(e){post({t:'prep',ok:false,msg:String(e&&e.message||e)});}})();true;`;
 
-type FillData = { name: string; father: string; gf: string; ggf: string; m1: string; m2: string; year: string; room: string; failed: boolean; reason: string; nat: string; rel: string };
+type FillData = { name: string; father: string; gf: string; ggf: string; m1: string; m2: string; year: string; room: string; vision: string; fail: string; reason: string; nat: string; rel: string };
 const fillJs = (d: FillData) => `(function(d){try{${HELPERS}
 var yr=byLabel('سنة التولد','select');
 if(!yr){post({t:'fill',ok:false,msg:'افتح صفحة «معلومات الطلاب» في الدفتر أولاً'});return;}
@@ -73,7 +76,8 @@ var miss=[];
 [['أدخل الاسم الأول','اسم الطالب',d.name],['اسم الأب','اسم الأب',d.father],['اسم الجد','اسم الجد',d.gf],['اسم أب الجد','اسم أب الجد',d.ggf],['اسم الأم','اسم الأم',d.m1],['اسم أب الأم','اسم أب الأم',d.m2]].forEach(function(f){var el=input(f[0],f[1]);if(el)setV(el,f[2]||'');else miss.push(f[1]);if(!f[2])miss.push(f[1]+' (فارغ في EMIS)');});
 if(!pick(yr,d.year))miss.push('سنة التولد'+(d.year?' '+d.year:''));
 if(!pick(byLabel('الشعبة','select'),d.room))miss.push('الشعبة'+(d.room?' '+d.room:''));
-if(!pick(byLabel('لديه رسوب','select'),d.failed?'راسب مسبقا':'لا يوجد رسوب'))miss.push('لديه رسوب');
+if(!pick(byLabel('لديه رسوب','select'),d.fail))miss.push('لديه رسوب');
+if(!pick(byLabel('البصر','select'),d.vision))miss.push('البصر');
 if(!pick(byLabel('سبب لا يحق له','select'),d.reason))miss.push('سبب لا يحق له');
 if(d.nat)pick(byLabel('الجنسية','select'),d.nat);
 if(d.rel)pick(byLabel('الديانة','select'),d.rel);
@@ -95,9 +99,21 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
   const [grade, setGrade] = useState<Grade>('3');
   const [gender, setGender] = useState<Gender>(girls ? 'أنثى' : 'ذكر');
   const [branch, setBranch] = useState<Branch>('متوسط');
-  const [failed, setFailed] = useState<Set<number>>(new Set());
-  const [reasons, setReasons] = useState<Record<number, string>>({});
-  const [reasonFor, setReasonFor] = useState<RosterRow | null>(null);
+  const [opts, setOpts] = useState<Record<number, Opts>>({});
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [optFor, setOptFor] = useState<RosterRow | 'sel' | null>(null);
+  const DEF: Opts = { vision: VISION[0], fail: FAILS[0], reason: REASONS[0] };
+  const optOf = (id: number) => opts[id] || DEF;
+  const isDef = (o: Opts) => o.vision === DEF.vision && o.fail === DEF.fail && o.reason === DEF.reason;
+  const panelOpts: Opts = optFor === 'sel' ? (sel.size ? optOf([...sel][0]) : DEF) : optFor ? optOf(optFor.id) : DEF;
+  const setOpt = (k: keyof Opts, v: string) => {
+    const ids = optFor === 'sel' ? [...sel] : optFor ? [optFor.id] : [];
+    setOpts(m => {
+      const n = { ...m };
+      ids.forEach(id => (n[id] = { ...(n[id] || DEF), [k]: v }));
+      return n;
+    });
+  };
   const [filled, setFilled] = useState<Set<number>>(new Set());
   const [q, setQ] = useState('');
   const [panel, setPanel] = useState(true);
@@ -155,8 +171,7 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
         m2: r.m2 || '',
         year: yearOf(r.dob),
         room: r.room || '',
-        failed: failed.has(r.id),
-        reason: reasons[r.id] || REASONS[0],
+        ...optOf(r.id),
         nat: r.natText || '',
         rel: r.relText || '',
       }),
@@ -213,6 +228,16 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
               </View>
               <Button compact icon="play" label={`تجهيز الصفحة: ${gender} · ${branch}`} onPress={() => web.current?.injectJavaScript(prepJs(gender, branch))} />
               {msg ? <T style={{ fontSize: 12, color: colors.navy }}>{msg}</T> : null}
+              <View style={{ flexDirection: ROW, gap: 6 }}>
+                <Button
+                  compact
+                  kind="soft"
+                  style={{ flex: 1 }}
+                  label={list.length && list.every(r => sel.has(r.id)) ? 'إلغاء الكل' : 'تحديد الكل'}
+                  onPress={() => setSel(list.length && list.every(r => sel.has(r.id)) ? new Set() : new Set(list.map(r => r.id)))}
+                />
+                <Button compact kind="soft" style={{ flex: 1 }} disabled={!sel.size} label={`خيارات المحددين (${sel.size})`} onPress={() => setOptFor('sel')} />
+              </View>
               <TextInput value={q} onChangeText={setQ} placeholder="ابحث عن طالب…" placeholderTextColor={colors.muted} style={styles.search} />
               {s.loading ? (
                 <ActivityIndicator color={colors.navy} />
@@ -230,6 +255,19 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
                   ListEmptyComponent={<T style={{ fontSize: 12, color: colors.muted }}>لا يوجد طلاب لهذا الاختيار في نسخة EMIS المحفوظة.</T>}
                   renderItem={({ item: r }) => (
                     <View style={styles.row}>
+                      <Pressable
+                        hitSlop={8}
+                        onPress={() =>
+                          setSel(x => {
+                            const n = new Set(x);
+                            if (n.has(r.id)) n.delete(r.id);
+                            else n.add(r.id);
+                            return n;
+                          })
+                        }
+                      >
+                        <T style={{ fontSize: 20, color: colors.navy }}>{sel.has(r.id) ? '☑' : '☐'}</T>
+                      </Pressable>
                       <View style={{ flex: 1 }}>
                         <T bold style={{ fontSize: 13 }} numberOfLines={1}>
                           {filled.has(r.id) ? '✓ ' : ''}
@@ -239,25 +277,11 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
                           {[r.room && `شعبة ${r.room}`, yearOf(r.dob), r.m1 && `الأم: ${r.m1} ${r.m2 || ''}`].filter(Boolean).join(' · ')}
                         </T>
                       </View>
-                      <Pressable onPress={() => setReasonFor(r)} style={[styles.reason, (reasons[r.id] || REASONS[0]) !== REASONS[0] && styles.reasonOn]}>
-                        <T style={{ fontSize: 10, color: (reasons[r.id] || REASONS[0]) !== REASONS[0] ? '#fff' : colors.navy }} numberOfLines={2}>
-                          {reasons[r.id] || REASONS[0]}
+                      <Pressable onPress={() => setOptFor(r)} style={[styles.reason, !isDef(optOf(r.id)) && styles.reasonOn]}>
+                        <T style={{ fontSize: 10, color: !isDef(optOf(r.id)) ? '#fff' : colors.navy }} numberOfLines={2}>
+                          {isDef(optOf(r.id)) ? 'خيارات' : [optOf(r.id).vision, optOf(r.id).fail, optOf(r.id).reason].filter((v, i) => v !== [DEF.vision, DEF.fail, DEF.reason][i]).join(' · ')}
                         </T>
                       </Pressable>
-                      <View style={{ alignItems: 'center' }}>
-                        <Switch
-                          value={failed.has(r.id)}
-                          onValueChange={v =>
-                            setFailed(f => {
-                              const n = new Set(f);
-                              if (v) n.add(r.id);
-                              else n.delete(r.id);
-                              return n;
-                            })
-                          }
-                        />
-                        <T style={{ fontSize: 10, color: colors.muted }}>راسب</T>
-                      </View>
                       <Button compact label="تعبئة" onPress={() => fill(r)} />
                     </View>
                   )}
@@ -270,28 +294,26 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
           ) : null}
         </View>
       </SafeAreaView>
-      <Modal visible={!!reasonFor} transparent animationType="fade" onRequestClose={() => setReasonFor(null)}>
-        <Pressable style={styles.dim} onPress={() => setReasonFor(null)}>
-          <View style={styles.sheet}>
-            <T bold style={{ fontSize: 14, marginBottom: 6 }} numberOfLines={1}>
-              سبب لا يحق له — {reasonFor ? studentName(reasonFor, true) : ''}
+      <Modal visible={!!optFor} transparent animationType="fade" onRequestClose={() => setOptFor(null)}>
+        <Pressable style={styles.dim} onPress={() => setOptFor(null)}>
+          <Pressable style={styles.sheet} onPress={() => {}}>
+            <T bold style={{ fontSize: 14 }} numberOfLines={1}>
+              {optFor === 'sel' ? `خيارات ${sel.size} طالب` : optFor ? studentName(optFor, true) : ''}
             </T>
-            {REASONS.map(o => {
-              const on = !!reasonFor && (reasons[reasonFor.id] || REASONS[0]) === o;
-              return (
-                <Pressable
-                  key={o}
-                  onPress={() => {
-                    if (reasonFor) setReasons(m => ({ ...m, [reasonFor.id]: o }));
-                    setReasonFor(null);
-                  }}
-                  style={[styles.opt, on && styles.chipOn]}
-                >
-                  <T style={{ fontSize: 13, color: on ? '#fff' : colors.text }}>{o}</T>
-                </Pressable>
-              );
-            })}
-          </View>
+            {(
+              [
+                ['البصر', 'vision', VISION],
+                ['لديه رسوب', 'fail', FAILS],
+                ['سبب لا يحق له', 'reason', REASONS],
+              ] as [string, keyof Opts, string[]][]
+            ).map(([title, k, list]) => (
+              <View key={k} style={{ gap: 4, marginTop: 6 }}>
+                <T bold style={{ fontSize: 12, color: colors.muted }}>{title}</T>
+                <View style={{ flexDirection: ROW, flexWrap: 'wrap', gap: 6 }}>{list.map(o => chip(panelOpts[k] === o, o, () => setOpt(k, o)))}</View>
+              </View>
+            ))}
+            <Button compact label="تم" onPress={() => setOptFor(null)} style={{ marginTop: 10 }} />
+          </Pressable>
         </Pressable>
       </Modal>
     </Modal>
@@ -308,6 +330,5 @@ const styles = StyleSheet.create({
   reasonOn: { backgroundColor: colors.red, borderColor: colors.red },
   dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', padding: 24 },
   sheet: { backgroundColor: colors.card, borderRadius: 16, padding: 14, gap: 4 },
-  opt: { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border },
   row: { flexDirection: ROW, alignItems: 'center', gap: 8, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
 });
