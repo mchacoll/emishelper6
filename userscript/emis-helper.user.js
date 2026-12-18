@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         مساعد EMIS – تعبئة تلقائية (v8.38.0)
 // @namespace    emis-helper
-// @version      8.87.0
+// @version      8.88.0
 // @description  تعبئة تلقائية لـ EMIS + حفظ + «تمت المراجعة» + فتح «جديد» + نقل «الاحتياجات الخاصة» من EMIS إلى موقعك
 // @match        *://*/*
 // @grant        GM_setValue
@@ -3966,176 +3966,123 @@
       return true;
     };
 
-    /* (v8.97) «تجربة الحفظ دون إرسال»: أي حفظ في EMIS يُوقف داخل الهاتف ولا يصل إلى EMIS.
-       الطلب الموقوف يُسجَّل بأسماء حقوله وأنواع قيمه فقط (لا أسماء ولا أرقام ولا كلمات مرور).
-       طلبات القراءة (البحث عن المدارس والمعلمين والجهات) تمر كالعادة وتُسجَّل عناوينها وشكل نتيجتها. */
-    const DRY_KEY = 'emis_dry_v1';
-    const DRY_SS = 'emis_dry_on';
-    const dry = window.__emisDry || (window.__emisDry = { on: false, until: 0, blocked: [], reads: [], hooked: false, probe: 0 });
-    const dryOn = () => dry.on && Date.now() < dry.until;
-    const dryPath = u => {
-      try {
-        const x = new URL(String(u || ''), location.href);
-        if (x.origin !== location.origin) return null;
-        return { path: x.pathname.replace(/\/\d{3,}(?=\/|$)/g, '/{n}'), qs: [...x.searchParams.keys()] };
-      } catch { return null; }
-    };
-    const shapeOf = (v, d = 0) => {
-      if (v === null || v === undefined) return null;
-      if (typeof v === 'boolean') return v;
-      if (typeof v === 'number') return Number.isInteger(v) && v >= 0 && v < 100 ? v : 'رقم';
-      if (typeof v === 'string') {
-        if (/^\d{4}-\d{2}-\d{2}/.test(v)) return 'تاريخ';
-        if (/^[A-Za-z_]{1,24}$/.test(v)) return v;
-        if (/^\d{1,2}$/.test(v)) return v;
-        return 'نص';
-      }
-      if (d > 4) return '…';
-      if (Array.isArray(v)) return v.length ? [shapeOf(v[0], d + 1), 'عدد ' + v.length] : [];
-      if (typeof v === 'object') {
-        const o = {};
-        for (const k of Object.keys(v).slice(0, 60)) o[k] = /pass|token|secret|otp/i.test(k) ? 'محجوب' : shapeOf(v[k], d + 1);
-        return o;
-      }
-      return typeof v;
-    };
-    const bodyShape = b => {
-      if (b == null) return null;
-      if (typeof b === 'string') { try { return shapeOf(JSON.parse(b)); } catch { return 'نص غير JSON (' + b.length + ')'; } }
-      if (typeof FormData !== 'undefined' && b instanceof FormData) {
-        const o = {};
-        for (const [k, v] of b.entries()) o[k] = /pass|token/i.test(k) ? 'محجوب' : (typeof v === 'string' ? shapeOf(v) : 'ملف');
-        return { FormData: o };
-      }
-      if (typeof URLSearchParams !== 'undefined' && b instanceof URLSearchParams) return { form: [...b.keys()] };
-      return typeof b;
-    };
-    // طلب كتابة يُسمح به أثناء التجربة: قراءة بطريقة POST (بحث/جلب قوائم) أو تجديد الدخول فقط. كل ما عداه يُوقف.
-    const READ_SEG = /^(get|search|list|find|filter|lookup|select|paged|page|query|count|export|load|tree)/i;
-    const WRITE_WORD = /(create|save|insert|update|edit|delete|remove|approve|accept|reject|submit|cancel|add|transferstudent|transferemployee|upload|attach)/i;
-    const dryAllow = (m, p) => {
-      if (/^(GET|HEAD|OPTIONS)$/.test(m)) return true;
-      if (m !== 'POST') return false;
-      if (/\/(account|auth|token|refresh)/i.test(p)) return true;
-      const last = p.split('/').filter(Boolean).filter(s => s !== '{n}' && !/^(internal|external)$/i.test(s)).pop() || '';
-      return READ_SEG.test(last) && !WRITE_WORD.test(last.replace(READ_SEG, ''));
-    };
-    const dryInteresting = p => /transfer|school|center|entit|employee|teacher|structure|selectoption|grade|class|student|section/i.test(p);
-    const dryPublish = (state, extra) => gmSet(DRY_KEY, JSON.stringify({ state, on: dryOn(), blocked: dry.blocked, reads: dry.reads, t: Date.now(), ...(extra || {}) }));
-    const dryBanner = show => {
-      let b = document.getElementById('emis-dry-banner');
-      if (!show) { if (b) b.remove(); return; }
-      if (!b) {
-        b = mk('div', 'position:fixed;left:0;right:0;bottom:0;z-index:2147483646;background:#c0392b;color:#fff;text-align:center;padding:8px 6px;font:bold 13px Tahoma,Arial,sans-serif;direction:rtl;');
-        b.id = 'emis-dry-banner';
-        (document.body || document.documentElement).appendChild(b);
-      }
-      b.textContent = dry.captured ? '🧪 التُقط الحفظ ولم يُرسل. اضغط «إلغاء» في النموذج، ثم أنهِ التجربة من التطبيق' : '🧪 تجربة: «حفظ» لا يُرسل إلى EMIS (15 دقيقة)';
-    };
-    const dryRecordRead = (m, u, body, text) => {
-      if (!dryOn()) return;
-      const p = dryPath(u);
-      if (!p || !dryInteresting(p.path) || dry.reads.length >= 40) return;
-      const key = m + ' ' + p.path;
-      if (dry.reads.some(r => r.key === key)) return;
-      let resp = null;
-      try { resp = shapeOf(JSON.parse(text)); } catch { /* ignore */ }
-      dry.reads.push({ key, method: m, path: p.path, query: p.qs, body: bodyShape(body), resp });
-      dryPublish('armed');
-    };
-    const dryBlock = (m, u, body) => {
-      const p = dryPath(u) || { path: String(u || '').slice(0, 120), qs: [] };
-      if (/__emis_dry_probe/.test(p.path)) { dry.probe++; return; }
-      const api = /\/api\//i.test(p.path);
-      if (dry.blocked.length < 20) dry.blocked.push({ method: m, path: p.path, query: p.qs, body: bodyShape(body), api, page: location.pathname.replace(/\/\d{3,}(?=\/|$)/g, '/{n}') });
-      // تبقى الحماية قائمة بعد الالتقاط (لو ضُغط «حفظ» مرة ثانية لا يُرسل أيضاً) حتى تُنهى التجربة من التطبيق
-      if (api) { dry.captured = true; dryBanner(true); dryPublish('captured'); }
-    };
-    const dryHook = () => {
-      if (dry.hooked) return;
-      dry.hooked = true;
-      const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
-      dry.xo = function (m, u) { this.__dry = { m: String(m || 'GET').toUpperCase(), u: String(u || '') }; return XO.apply(this, arguments); };
-      dry.xs = function (b) {
-        const r = this.__dry;
-        if (r && dryOn()) {
-          const p = dryPath(r.u);
-          if (p && !dryAllow(r.m, p.path)) {
-            dryBlock(r.m, r.u, b);
-            const x = this;
-            setTimeout(() => { try { x.abort(); } catch { /* ignore */ } }, 0);
-            return undefined;
-          }
-          if (p) this.addEventListener('load', () => { try { dryRecordRead(r.m, r.u, b, this.responseType === '' || this.responseType === 'text' ? this.responseText : JSON.stringify(this.response)); } catch { /* ignore */ } });
-        }
-        return XS.apply(this, arguments);
-      };
-      XMLHttpRequest.prototype.open = dry.xo;
-      XMLHttpRequest.prototype.send = dry.xs;
-      const F = window.fetch;
-      dry.f = function (input, init) {
-        if (dryOn()) {
-          const u = typeof input === 'string' ? input : (input && input.url) || '';
-          const m = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-          const p = dryPath(u);
-          if (p && !dryAllow(m, p.path)) {
-            dryBlock(m, u, init && init.body);
-            return Promise.reject(new TypeError('تجربة: لم يُرسل الحفظ إلى EMIS'));
-          }
-          if (p) {
-            return F.apply(this, arguments).then(res => {
-              try { res.clone().text().then(t => dryRecordRead(m, u, init && init.body, t)).catch(() => {}); } catch { /* ignore */ }
-              return res;
+    /* (v8.98) النقل من التطبيق: نفس ما يرسله نموذجا «جديد» في صفحتي نقل الطلاب والموظفين في EMIS
+       (عُرفا بتجربة الحفظ دون إرسال). القوائم والمدارس والجهات من EMIS نفسه.
+       الحفظ لا يحدث إلا بطلب صريح من التطبيق بعد تأكيد المستخدم */
+    window.__emisXfer = cmd => {
+      cmd = cmd && typeof cmd === 'object' ? cmd : {};
+      (async () => {
+        const out = o => gmSet('emis_xfer_v1', JSON.stringify({ op: cmd.op, rid: cmd.rid, ...o, t: Date.now() }));
+        try {
+          const sm = schoolMatch();
+          if (!sm) throw new Error('افتح مدرستك في EMIS أولاً');
+          const sid = sm[1];
+          const opt = a => (Array.isArray(a) ? a : (a && Array.isArray(a.data) ? a.data : []));
+          const post = async (path, fields) => {
+            const token = emisToken();
+            if (!token) throw new Error('لا يوجد تسجيل دخول في EMIS');
+            const fd = new FormData();
+            for (const [k, v] of fields) fd.append(k, String(v));
+            let res;
+            try {
+              res = await fetch('/api' + path + '?entityId=' + encodeURIComponent(sid), { method: 'POST', headers: { Authorization: 'Bearer ' + token, Accept: 'application/json, text/plain, */*' }, body: fd });
+            } catch {
+              throw new Error('انقطع الاتصال — تحقق من «الصادر» في EMIS قبل الإعادة');
+            }
+            const txt = await res.text();
+            let j = null; try { j = JSON.parse(txt); } catch { /* ignore */ }
+            if (!res.ok) throw new Error(clean(String((j && (j.message || j.title || (j.errors && JSON.stringify(j.errors).slice(0, 200)))) || txt.slice(0, 200) || ('HTTP ' + res.status))));
+            return (j && j.message) || '';
+          };
+          const ent = x => ({
+            id: x.id, n: clean(String(x.name || '')), num: x.sensusNumber || '', school: x.type === 83,
+            path: (Array.isArray(x.parents) ? x.parents : []).map(p => clean(String(p.name || ''))).filter(Boolean).slice(-3).join(' ← ') || clean(String(x.gdoName || '')),
+          });
+          // —— الموظفون ——
+          if (cmd.op === 'init') {
+            const [emps, types] = await Promise.all([
+              emisApi('/selectoption/getemploymentrecordsbyschool/' + sid),
+              emisApi('/selectoption/TransferType').catch(() => []),
+            ]);
+            out({
+              ok: true, sid,
+              teachers: opt(emps).map(x => ({ v: x.value, n: clean(String(x.displayName || '')) })).filter(x => x.v != null && x.n),
+              types: opt(types).map(x => ({ v: x.value, n: clean(String(x.displayName || '')), s: x.shortName || '' })),
             });
+            return;
           }
+          if (cmd.op === 'search') {
+            const q = clean(String(cmd.q || ''));
+            if (q.length < 3) return out({ ok: true, q, list: [] });
+            const r = await emisApi('/MinistryEntity/SearchAndGetAllMinistryEntitiesWithSchools/' + encodeURIComponent(q));
+            out({ ok: true, q, list: opt(r).slice(0, 60).map(ent).filter(x => x.id != null && String(x.id) !== String(sid)) });
+            return;
+          }
+          if (cmd.op === 'saveStaff') {
+            if (!cmd.to || !cmd.emp || !cmd.type) throw new Error('اختر نوع النقل والمعلم والجهة المنقول إليها');
+            const f = [['fromEntityId', sid], ['toEntityId', cmd.to], ['employeeId', cmd.emp], ['transferType', cmd.type]];
+            if (String(cmd.type) !== '1') {
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(String(cmd.end || ''))) throw new Error('اختر تاريخ الانتهاء');
+              f.push(['endDate', cmd.end]);
+            }
+            out({ ok: true, saved: true, msg: await post('/employeeTransfer/addemployeetransfer', f) });
+            return;
+          }
+          // —— الطلاب ——
+          if (cmd.op === 'stuInit') {
+            const [stages, info] = await Promise.all([
+              emisApi('/selectoption/getschoolstages/' + sid),
+              emisApi('/ministryentity/getministryentityinformation/' + sid).catch(() => null),
+            ]);
+            out({
+              ok: true, sid, gdo: (info && info.ancestorGDOId) || null,
+              stages: opt(stages).map(x => ({ v: x.value, n: clean(String(x.displayName || '')), o: x.stageOrder, last: !!x.isLastStageInSchool })).filter(x => x.v != null),
+            });
+            return;
+          }
+          if (cmd.op === 'stuList') {
+            const r = await emisApi('/selectoption/getstudentsbyschoolsandstages/' + sid + '/' + encodeURIComponent(cmd.stage));
+            out({ ok: true, stage: cmd.stage, list: opt(r).map(x => ({ v: x.value, n: clean(String(x.displayName || '')), g: x.gender })).filter(x => x.v != null && x.n) });
+            return;
+          }
+          if (cmd.op === 'stuSearch') {
+            const q = clean(String(cmd.q || ''));
+            if (q.length < 3) return out({ ok: true, q, list: [] });
+            let list;
+            if (cmd.ext || !cmd.gdo) {
+              const r = await emisApi('/MinistryEntity/SearchAndGetAllMinistryEntitiesWithSchools/' + encodeURIComponent(q));
+              list = opt(r).filter(x => x && x.type === 83).slice(0, 60).map(ent);
+            } else {
+              const r = await emisApi('/school/GetAllSchoolsByStageOrderAndGender/' + encodeURIComponent(cmd.order) + '/' + encodeURIComponent(cmd.gender) + '/' + encodeURIComponent(cmd.gdo) + '/' + encodeURIComponent(q));
+              list = opt(r).slice(0, 60).map(ent);
+            }
+            out({ ok: true, q, list: list.filter(x => x.id != null && String(x.id) !== String(sid)) });
+            return;
+          }
+          if (cmd.op === 'saveStu') {
+            const ids = Array.isArray(cmd.ids) ? cmd.ids : [];
+            if (!cmd.to || !ids.length) throw new Error('اختر الطلاب والمدرسة المنقول إليها');
+            // طالب في كل طلب: يُعرف بالضبط من نُقل ومن لم يُنقل إن توقف شيء في الوسط
+            const done = [], failed = [];
+            for (const id of ids) {
+              try {
+                await post('/studentTransfer/addstudenttransfer', [['fromEntityId', sid], ['toEntityId', cmd.to], ['studentIds', id]]);
+                done.push(id);
+              } catch (e) {
+                failed.push({ id, e: (e && e.message) || String(e) });
+                if (/انقطع|تسجيل دخول/.test(failed[failed.length - 1].e)) break;
+              }
+              out({ ok: true, progress: true, done: done.length, total: ids.length });
+            }
+            const left = ids.filter(id => !done.includes(id) && !failed.some(f => f.id === id));
+            out({ ok: true, saved: true, done, failed, left });
+            return;
+          }
+          throw new Error('أمر غير معروف');
+        } catch (e) {
+          out({ ok: false, error: (e && e.message) || String(e) });
         }
-        return F.apply(this, arguments);
-      };
-      window.fetch = dry.f;
-      try { if (navigator.sendBeacon) { const SB = navigator.sendBeacon.bind(navigator); navigator.sendBeacon = (u, d) => (dryOn() ? false : SB(u, d)); } } catch { /* ignore */ }
-    };
-    // التحقق قبل التشغيل: يجب أن يُوقف طلب تجريبي فعلاً، وإلا لا تبدأ التجربة
-    const dryVerify = async () => {
-      if (XMLHttpRequest.prototype.send !== dry.xs || XMLHttpRequest.prototype.open !== dry.xo || window.fetch !== dry.f) return false;
-      const before = dry.probe;
-      try { const x = new XMLHttpRequest(); x.open('POST', '/api/__emis_dry_probe/create'); x.send('{}'); } catch { /* ignore */ }
-      try { await window.fetch('/api/__emis_dry_probe/create', { method: 'POST', body: '{}' }); } catch { /* متوقع */ }
-      return dry.probe === before + 2;
-    };
-    const dryArm = async (until, fresh) => {
-      dryHook();
-      if (fresh) { dry.blocked = []; dry.reads = []; dry.captured = false; }
-      dry.on = true;
-      dry.until = until;
-      const ok = await dryVerify();
-      if (!ok) {
-        dry.on = false;
-        try { sessionStorage.removeItem(DRY_SS); } catch { /* ignore */ }
-        dryBanner(false);
-        dryPublish('failed', { error: 'لم أستطع التأكد من إيقاف الحفظ، فلم تبدأ التجربة. لا تضغط «حفظ».' });
-        return;
-      }
-      try { sessionStorage.setItem(DRY_SS, String(until)); } catch { /* ignore */ }
-      dryBanner(true);
-      dryPublish('armed');
-    };
-    // بقاء الحماية بعد إعادة تحميل الصفحة أثناء التجربة
-    try { const u = +sessionStorage.getItem(DRY_SS); if (u > Date.now()) dryArm(u, false); } catch { /* ignore */ }
-    setInterval(() => {
-      if (!dry.on) return;
-      if (Date.now() >= dry.until) { dry.on = false; try { sessionStorage.removeItem(DRY_SS); } catch { /* ignore */ } dryBanner(false); dryPublish('expired'); return; }
-      // إن استبدل شيء آخر طرق الإرسال: نعيد الحماية فوراً
-      if (XMLHttpRequest.prototype.send !== dry.xs) XMLHttpRequest.prototype.send = dry.xs;
-      if (XMLHttpRequest.prototype.open !== dry.xo) XMLHttpRequest.prototype.open = dry.xo;
-      if (window.fetch !== dry.f) window.fetch = dry.f;
-      if (!document.getElementById('emis-dry-banner')) dryBanner(true);
-    }, 300);
-    window.__emisDryStart = () => { dryArm(Date.now() + 15 * 60 * 1000, true); return true; };
-    window.__emisDryStop = () => {
-      dry.on = false;
-      try { sessionStorage.removeItem(DRY_SS); } catch { /* ignore */ }
-      dryBanner(false);
-      dryPublish('stopped');
+      })();
       return true;
     };
 

@@ -2,7 +2,7 @@
   "expo": {
     "name": "بوابة EMIS",
     "slug": "emishelper",
-    "version": "8.97.0",
+    "version": "8.98.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -14,7 +14,7 @@
     },
     "android": {
       "package": "com.emishelper.app",
-      "versionCode": 8111,
+      "versionCode": 8112,
       "adaptiveIcon": {
         "backgroundColor": "#3b5fdc",
         "foregroundImage": "./assets/android-icon-foreground.png",

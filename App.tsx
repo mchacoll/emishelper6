@@ -12,6 +12,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { installGlobalHandler, SafeBoundary } from './src/SafeBoundary';
 import { AppLock } from './src/AppLock';
 import { type TrData, type TrState, trCounts, TransfersScreen } from './src/TransfersScreen';
+import { type XMsg, XferStaffScreen, XferStuScreen } from './src/XferScreens';
 import AsyncStorage, { open as vaultOpen, seal as vaultSeal, warmVault } from './src/vault';
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 
@@ -1041,7 +1042,7 @@ function Main() {
             if (m.k === 'emis_rec_v1') return void (str && onRec(str));
             if (m.k === 'emis_staff_v1') return void (str && onStaff(str));
             if (m.k === 'emis_transfers_v1') return void (str && onTransfers(str));
-            if (m.k === 'emis_dry_v1') return void (str && onDry(str));
+            if (m.k === 'emis_xfer_v1') return void (str && onXfer(str));
             if (m.k === 'emis_one_v1') return void (str && onOne(str));
             if (m.k === 'emis_save_v1') return void (str && onSaveResult(str));
             if (m.k === 'emis_add_v1') return void (str && onAddResult(str));
@@ -1875,63 +1876,16 @@ function Main() {
       emisRef.current?.injectJavaScript('window.__emisTransfers&&window.__emisTransfers();true;');
     });
   };
-  /* (v8.97) «تجربة الحفظ دون إرسال»: «حفظ» في نموذج النقل يُوقف داخل الهاتف ولا يصل إلى EMIS،
-     ويُحفظ شكل الطلب (أسماء الحقول وأنواع القيم فقط) لبناء النقل من التطبيق */
-  const [dryState, setDryState] = useState<'off' | 'starting' | 'armed' | 'captured'>('off');
-  const dryRaw = useRef('');
-  const dryRef = useRef<'off' | 'starting' | 'armed' | 'captured'>('off');
-  dryRef.current = dryState;
-  const dryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const shareDry = () => Share.share({ message: 'تجربة الحفظ دون إرسال (EMIS)\n' + dryRaw.current.slice(0, 90000) }).catch(() => {});
-  const runDry = () => {
-    if (dryState === 'armed' || dryState === 'captured') {
-      Alert.alert('إنهاء التجربة', 'بعد الإنهاء يعود «حفظ» في EMIS يعمل عادياً. اضغط «إلغاء» في نموذج النقل أولاً إن كان مفتوحاً.', [
-        { text: 'رجوع', style: 'cancel' },
-        {
-          text: 'إنهاء وإرسال النتيجة',
-          onPress: () => {
-            emisRef.current?.injectJavaScript('window.__emisDryStop&&window.__emisDryStop();true;');
-            setDryState('off');
-            if (dryRaw.current) shareDry();
-          },
-        },
-      ]);
-      return;
-    }
-    setDryState('starting');
-    if (dryTimer.current) clearTimeout(dryTimer.current);
-    dryTimer.current = setTimeout(() => {
-      setDryState('off');
-      toast('EMIS لا يرد — افتحه وسجّل الدخول ثم أعد المحاولة');
-    }, 30000);
-    emisRef.current?.injectJavaScript('window.__emisDryStart&&window.__emisDryStart();true;');
-  };
-  const onDry = (raw: string) => {
-    let r: { state?: string; error?: string; blocked?: { api?: boolean }[] };
+  /* (v8.98) النقل من التطبيق: الشاشتان ترسلان أوامرهما إلى صفحة EMIS وتستقبلان الرد هنا */
+  const [xferOpen, setXferOpen] = useState<'' | 'stu' | 'staff'>('');
+  const [xferMsg, setXferMsg] = useState<XMsg | null>(null);
+  const xferSend = (cmd: Record<string, unknown>) => emisRef.current?.injectJavaScript(`window.__emisXfer&&window.__emisXfer(${JSON.stringify(cmd)});true;`);
+  const onXfer = (raw: string) => {
     try {
-      r = JSON.parse(raw);
+      setXferMsg(JSON.parse(raw));
     } catch {
-      return;
+      /* ignore */
     }
-    if (dryTimer.current) clearTimeout(dryTimer.current);
-    dryRaw.current = raw;
-    if (r.state === 'failed') {
-      setDryState('off');
-      Alert.alert('لم تبدأ التجربة', r.error || 'لم أستطع التأكد من إيقاف الحفظ. لا تضغط «حفظ» في EMIS.');
-    } else if (r.state === 'armed') {
-      if (dryRef.current === 'starting')
-        Alert.alert('التجربة تعمل', 'افتح EMIS ← النقل ← «جديد»، املأ النموذج دون مرفقات، واضغط «حفظ».\n\nلن يصل شيء إلى EMIS، وسيظهر شريط أحمر أسفل الصفحة طوال التجربة. إن لم يظهر الشريط الأحمر فلا تضغط «حفظ».', [{ text: 'حسناً', onPress: () => goHomeRef.current('emis') }]);
-      if (dryRef.current !== 'captured') setDryState('armed');
-    } else if (r.state === 'captured') {
-      setDryState('captured');
-      Alert.alert('التُقط الحفظ ولم يُرسل', 'لم يصل شيء إلى EMIS. اضغط «إلغاء» في نموذج النقل، ثم أرسل النتيجة. لا تحتوي أسماء ولا أرقاماً ولا كلمات مرور.', [
-        { text: 'لاحقاً', style: 'cancel' },
-        { text: 'إرسال النتيجة', onPress: shareDry },
-      ]);
-    } else if (r.state === 'expired') {
-      setDryState('off');
-      toast('انتهت التجربة — «حفظ» في EMIS يعمل عادياً الآن');
-    } else if (r.state === 'stopped') setDryState('off');
   };
   const onTransfers = (raw: string) => {
     let r: { ok?: boolean; error?: string; t?: number; school?: string; students?: TrData['students']; staff?: TrData['staff']; errors?: string[] };
@@ -3505,7 +3459,9 @@ function Main() {
         ) : null}
         {tr.visible ? (
           <View style={[styles.stacked, { zIndex: 20.5, elevation: 20.5, backgroundColor: colors.bg }]}>
-            <TransfersScreen st={tr} onBack={() => goHome('home')} onRefresh={loadTransfers} onTab={t => setTr(x => ({ ...x, tab: t }))} onOpenEmis={() => goHome('emis')} onDry={runDry} dryState={dryState} />
+            <TransfersScreen st={tr} onBack={() => goHome('home')} onRefresh={loadTransfers} onTab={t => setTr(x => ({ ...x, tab: t }))} onOpenEmis={() => goHome('emis')} onNewStu={() => setXferOpen('stu')} onNewStaff={() => setXferOpen('staff')} />
+            <XferStuScreen visible={xferOpen === 'stu'} msg={xferMsg} send={xferSend} onClose={() => setXferOpen('')} onSaved={loadTransfers} />
+            <XferStaffScreen visible={xferOpen === 'staff'} msg={xferMsg} send={xferSend} onClose={() => setXferOpen('')} onSaved={loadTransfers} />
           </View>
         ) : null}
         {statsOn ? (
