@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Modal, StyleSheet, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, View } from 'react-native';
 
 import { colors, radius, ROW, themed } from './theme';
 import { Button, Icon, T } from './ui';
@@ -32,14 +32,15 @@ export function UpdateModal({ manifest, onClose }: { manifest: Manifest | null; 
             تحديث جديد {manifest?.version ? `v${manifest.version}` : ''}
           </T>
           {manifest?.notes?.length ? (
-            <View style={{ gap: 6 }}>
-              {manifest.notes.map((n, i) => (
+            /* (v8.91) الملاحظات الكثيرة كانت تدفع زر «تحديث الآن» خارج الشاشة: صارت قائمة تمرَّر وبحد أقصى 4 */
+            <ScrollView style={{ maxHeight: 260 }} contentContainerStyle={{ gap: 6 }}>
+              {manifest.notes.slice(0, 4).map((n, i) => (
                 <View key={i} style={{ flexDirection: ROW, gap: 8, alignItems: 'flex-start' }}>
                   <Icon name="check-circle" size={16} color={colors.green} />
                   <T style={{ flex: 1, fontSize: 13, lineHeight: 21 }}>{n}</T>
                 </View>
               ))}
-            </View>
+            </ScrollView>
           ) : null}
 
           {updateSizeMB(manifest) ? (

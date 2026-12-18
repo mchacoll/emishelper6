@@ -9,6 +9,7 @@ import { colors, fonts, radius, ROW, themed } from './theme';
 import { Icon, IconButton, type IconName, SectionTitle, T } from './ui';
 
 export type ToolKey =
+  | 'daftar'
   | 'form6'
   | 'sheet56'
   | 'sheet14'
@@ -71,6 +72,7 @@ export function ToolsScreen(props: {
       items: [
         { k: 'qeedAzadi', icon: 'book-account-outline', title: 'سجل ئازادي', sub: 'صفحة لكل طالب بالشعار', tone: 'purple' },
         { k: 'qeedGeneric', icon: 'book-open-page-variant-outline', title: 'سجل الدرجات', sub: 'لأي مدرسة، بدون شعار', tone: 'purple' },
+        { k: 'daftar', icon: 'notebook-edit-outline', title: 'الدفتر الإلكتروني', sub: 'الثالث المتوسط والسادس الإعدادي — من EMIS', tone: 'purple' },
       ],
     },
     {

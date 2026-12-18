@@ -24,6 +24,7 @@ import { gradeSheetDocxBase64, SHEET_TITLE, type SheetKind, sheetGrades } from '
 import { isThirdMiddle, matchQeed, orderGrade, parseQeedDocx, type QeedEntry, qeedDocxBase64, type QeedLogo, qeedLogoOf, qeedPages, type QeedStyle, type QeedVariant, reportText } from './src/qeed';
 import { qeedHtml } from './src/qeedHtml';
 import { QeedScreen, type QeedState } from './src/QeedScreen';
+import { DaftarScreen, type DaftarState } from './src/DaftarScreen';
 import { PeopleScreen, type PeopleKind, type PeopleState, type PersonRow, type SaveChange } from './src/PeopleScreen';
 import { ServicesScreen, type EmisPage, type ServicesState } from './src/ServicesScreen';
 import { ABS_NO, ABS_YES, attChanges, AttendanceScreen, type AttRow, type AttStage, type AttState, type RecRow, ymd } from './src/AttendanceScreen';
@@ -291,6 +292,7 @@ function Main() {
       .catch(() => {});
   }, []);
   const qeedSchool = useRef(0);
+  const [daftar, setDaftar] = useState<DaftarState>({ visible: false, loading: false, rows: [], school: '' });
   const [roster, setRoster] = useState<RosterState>({ visible: false, running: false });
   schoolRef.current = roster.school || '';
   const [rosterBusy, setRosterBusy] = useState<'' | 'excel' | 'pdf' | 'word' | 'form6'>('');
@@ -2035,6 +2037,7 @@ function Main() {
     }
   };
   const onTool = (k: ToolKey) => {
+    if (k === 'daftar') return void openDaftar();
     // (v8.51) صفحة الأدوات تبقى خلف نافذة الأداة، فالرجوع يعود إليها
     if (k === 'form6') directForm6();
     else if (k === 'sheet56') startSheet('56');
@@ -2084,6 +2087,18 @@ function Main() {
     } catch {
       return undefined;
     }
+  };
+  /* (v8.91) الدفتر الإلكتروني: يفتح الموقع فوراً، وتُقرأ بيانات الطلاب من EMIS في الخلفية */
+  const loadDaftarRows = () => {
+    setDaftar(d => ({ ...d, loading: true, error: undefined }));
+    withEmisData({
+      onDone: res =>
+        setDaftar(d => (res.error ? { ...d, loading: false, error: res.error } : { ...d, loading: false, error: undefined, rows: res.rows || [], school: schoolRef.current || d.school })),
+    });
+  };
+  const openDaftar = () => {
+    setDaftar(d => ({ ...d, visible: true, school: schoolRef.current || d.school }));
+    loadDaftarRows();
   };
   const openQeed = (variant: QeedVariant) => {
     setQeed(q => ({ visible: true, variant, loading: true, rows: [], entries: [], busy: false, style: q.style, logo: undefined }));
@@ -3664,6 +3679,7 @@ function Main() {
         onExport={exportRoster}
         onForm6={() => exportForm6()}
       />
+      <DaftarScreen state={daftar} onClose={() => setDaftar(d => ({ ...d, visible: false }))} onReload={loadDaftarRows} />
       <QeedScreen
         state={qeed}
         nameMode={nameMode}
