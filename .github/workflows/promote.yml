@@ -1,0 +1,21 @@
+name: نشر التحديث للجميع
+
+# (v8.92) يشغّله المالك (من GitHub أو من زرّه في التطبيق): آخر بناء نُشر في مستودع التحديثات
+# «تجريبياً» لهاتف المالك يصير «آخر إصدار» فيصل كل الهواتف.
+on:
+  workflow_dispatch:
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Promote owner build to everyone
+        env:
+          GH_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+        run: |
+          R=mchacoll/emishelper-updates
+          test -n "$GH_TOKEN" || { echo "::error::أضف المفتاح UPDATES_TOKEN في إعدادات المستودع"; exit 1; }
+          TAG=$(gh release download channel --repo "$R" -p version.beta.json -O - | jq -r .tag)
+          test -n "$TAG" && test "$TAG" != null || { echo "::error::لا يوجد بناء تجريبي بعد"; exit 1; }
+          gh release edit "$TAG" --repo "$R" --prerelease=false --latest
+          echo "نُشر $TAG للجميع"

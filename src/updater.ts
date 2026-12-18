@@ -16,12 +16,22 @@ import { USERSCRIPT_SOURCE } from './userscript.generated';
  *    لا يبني APK جديداً أصلاً (التحديث بضع مئات من الكيلوبايت)
  */
 const REPO = 'mchacoll/emishelper6';
-const BASE = `https://github.com/${REPO}/releases/latest/download/`;
+// (v8.92) مستودع عام فيه ملفات التحديث وحدها (بلا كود)، ليبقى مستودع الكود خاصاً.
+// المستودع القديم احتياط فقط ما دام عاماً (للانتقال).
+export const UPDATES_REPO = 'mchacoll/emishelper-updates';
+const NEW_BASE = `https://github.com/${UPDATES_REPO}/releases/latest/download/`;
+const OLD_BASE = `https://github.com/${REPO}/releases/latest/download/`;
+const CHANNEL = `https://github.com/${UPDATES_REPO}/releases/download/channel/`;
+/** صفحة «نشر التحديث للجميع» (للمالك) */
+export const PROMOTE_URL = `https://github.com/${REPO}/actions/workflows/promote.yml`;
+// مصدر ملفات التحديث الحالي (يتغيّر حسب المكان الذي وُجد فيه آخر version.json)
+let BASE = NEW_BASE;
 const K_OTA = 'ota_script_v1';
 // قناة التحديث لكل نسخة: «مُعين EMIS» حزمة مستقلّة بملفات تحديث خاصّة بها،
 // فلا يختلط تحديثها بتحديث «بوابة EMIS» رغم نشرهما في نفس الإصدار.
 const PREFIX = IS_PUBLIC ? 'moein' : 'emishelper';
 const MANIFEST = IS_PUBLIC ? 'version.moein.json' : 'version.json';
+const MANIFEST_BETA = IS_PUBLIC ? 'version.moein.beta.json' : 'version.beta.json';
 
 export type Manifest = {
   version: string; // إصدار التطبيق (للعرض)
@@ -30,6 +40,9 @@ export type Manifest = {
   scriptMinBuild: number; // أقل رقم بناء للتطبيق يعمل معه هذا السكربت
   apkSizes?: Record<string, number>; // حجم كل ملف APK بالبايت
   notes: string[];
+  base?: string; // (v8.92) مجلد ملفات هذا الإصدار (لبناء المالك التجريبي)
+  tag?: string;
+  beta?: boolean; // بناء يصل هاتف المالك وحده حتى يُنشر للجميع
 };
 
 export const installedBuild = (): number => {
@@ -53,16 +66,31 @@ export function newer(a: string, b: string): boolean {
   return false;
 }
 
-export async function fetchManifest(): Promise<Manifest | null> {
+async function getManifest(dir: string, name: string): Promise<Manifest | null> {
   try {
-    const r = await fetch(BASE + MANIFEST + '?t=' + Date.now(), { headers: { 'Cache-Control': 'no-cache' } });
+    const r = await fetch(dir + name + '?t=' + Date.now(), { headers: { 'Cache-Control': 'no-cache' } });
     if (!r.ok) return null;
     const m = await r.json();
     if (!m || typeof m.versionCode !== 'number') return null;
-    return { notes: [], scriptMinBuild: 0, ...m };
+    return { notes: [], scriptMinBuild: 0, ...m, base: m.base || dir };
   } catch {
     return null;
   }
+}
+const better = (a: Manifest | null, b: Manifest | null) =>
+  !a ? b : !b ? a : b.versionCode > a.versionCode || (b.versionCode === a.versionCode && newer(b.scriptVersion, a.scriptVersion)) ? b : a;
+
+/** (v8.92) آخر إصدار: المستودع الجديد ثم القديم، وللمالك أيضاً البناء التجريبي إن كان أحدث */
+export async function fetchManifest(owner = false): Promise<Manifest | null> {
+  const [nw, old, beta] = await Promise.all([
+    getManifest(NEW_BASE, MANIFEST),
+    getManifest(OLD_BASE, MANIFEST),
+    owner ? getManifest(CHANNEL, MANIFEST_BETA) : Promise.resolve(null),
+  ]);
+  let m = better(nw, old);
+  if (beta && better(m, beta) === beta && beta !== m) m = { ...beta, beta: true };
+  if (m?.base) BASE = m.base;
+  return m;
 }
 
 /** السكربت المستخدم: آخر سكربت نُزّل (إن كان أحدث من المدمج في التطبيق) */
@@ -112,7 +140,7 @@ export function updateSizeMB(m: Manifest | null): string {
 }
 
 /** (v8.28) مشاركة التطبيق: رابط التحميل، أو ملف APK الشامل (يعمل على كل الهواتف) */
-export const APK_LINK = BASE + UNIVERSAL;
+export const APK_LINK = NEW_BASE + UNIVERSAL;
 export async function downloadApkForShare(onProgress: (p: number) => void): Promise<string> {
   const dest = (FileSystem.cacheDirectory || '') + 'EMIS-Gateway.apk';
   try {
@@ -120,7 +148,7 @@ export async function downloadApkForShare(onProgress: (p: number) => void): Prom
   } catch {
     /* ignore */
   }
-  const res = await FileSystem.createDownloadResumable(APK_LINK, dest, {}, d => {
+  const res = await FileSystem.createDownloadResumable(BASE === NEW_BASE || BASE === OLD_BASE ? BASE + UNIVERSAL : APK_LINK, dest, {}, d => {
     if (d.totalBytesExpectedToWrite > 0) onProgress(d.totalBytesWritten / d.totalBytesExpectedToWrite);
   }).downloadAsync();
   if (!res || res.status !== 200) throw new Error('فشل التنزيل (' + (res ? res.status : '?') + ')');

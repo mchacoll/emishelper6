@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { normalizedSchools, normUrl, type SchoolRule, type Settings } from './settings';
 import { APP_NAME, IS_PUBLIC } from './edition';
 import { authenticate, lockUnavailable } from './AppLock';
 import { CHANGELOG } from './changelog';
+import { PROMOTE_URL } from './updater';
 import { NameModePicker } from './NameModePicker';
 import type { NameMode } from './roster';
 import { colors, fonts, radius, ROW, themed } from './theme';
@@ -45,6 +46,8 @@ export function SettingsScreen(props: {
   nameMode: NameMode;
   onNameMode: (m: NameMode) => void;
   onOpenUpdate?: () => void;
+  owner?: boolean;
+  onToggleOwner?: () => void;
 }) {
   const [d, setD] = useState(props.settings);
   const [showNews, setShowNews] = useState(false);
@@ -217,7 +220,15 @@ export function SettingsScreen(props: {
 
           <SectionTitle>الإصدار</SectionTitle>
           <Card style={{ padding: 14, gap: 10 }}>
-            <T style={{ fontSize: 12, color: colors.muted }}>{props.versionText}</T>
+            <T style={{ fontSize: 12, color: colors.muted }} onLongPress={props.onToggleOwner}>
+              {props.versionText}
+            </T>
+            {props.owner ? (
+              <View style={{ gap: 6 }}>
+                <T style={{ fontSize: 12, color: colors.navy }}>وضع المالك: تصل هاتفك التحديثات الجديدة قبل الجميع، ولا تظهر لغيرك حتى تنشرها.</T>
+                <Button kind="gold" icon="earth" label="نشر التحديث للجميع" onPress={() => Linking.openURL(PROMOTE_URL).catch(() => {})} compact />
+              </View>
+            ) : null}
             <Button kind="soft" icon="cloud-download-outline" label="التحقق من التحديث" onPress={props.onCheckUpdate} compact />
             <Button kind="ghost" icon="star-four-points-outline" label="ما الجديد في التحديثات" onPress={() => setShowNews(true)} compact />
             <Button

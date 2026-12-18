@@ -15,6 +15,7 @@ concurrency:
 env:
   # بصمة شهادة توقيع التطبيق (عامة، تظهر في أي APK منشور) — النسختان موقّعتان بنفس المفتاح
   EXPECTED_CERT: 0cb854cab9bd2d4b393255e3e3973dd24d9e197ca169ff1dec232cfc05b63fca
+  HAS_UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN != '' }}
 
 permissions:
   contents: write # لنشر الإصدار (التحديث من داخل التطبيق)
@@ -39,6 +40,8 @@ jobs:
       # يُنشر السكربت وحده (بضع مئات من الكيلوبايت) ويحدّثه التطبيق بدون إعادة تثبيت.
       # البصمة مشتقّة من المصدر المشترك (نفس الكود للنسختين)، فتُعاد النسختان معاً.
       - name: Detect script-only change
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           APP_HASH=$(node -e '
             const { execSync } = require("child_process"), crypto = require("crypto"), fs = require("fs");
@@ -53,9 +56,9 @@ jobs:
             console.log(h.digest("hex").slice(0, 16));')
           echo "APP_HASH=$APP_HASH" >> "$GITHUB_ENV"
           mkdir -p out
-          B="https://github.com/${{ github.repository }}/releases/latest/download"
-          curl -fsSL "$B/version.json"       -o out/prev.json       || echo '{}' > out/prev.json
-          curl -fsSL "$B/version.moein.json" -o out/prev.moein.json || echo '{}' > out/prev.moein.json
+          # (v8.92) بالمفتاح لا بالرابط العام، ليعمل بعد أن يصير المستودع خاصاً
+          gh release download --repo "${{ github.repository }}" -p version.json       -O out/prev.json       || echo '{}' > out/prev.json
+          gh release download --repo "${{ github.repository }}" -p version.moein.json -O out/prev.moein.json || echo '{}' > out/prev.moein.json
           PREV_APP=$(node -e 'try{console.log(require("./out/prev.json").appHash||"")}catch(e){console.log("")}')
           PREV_MOEIN=$(node -e 'try{console.log(require("./out/prev.moein.json").appHash||"")}catch(e){console.log("")}')
           # إعادة الاستخدام تتطلّب أن تكون النسختان منشورتين سابقاً بنفس البصمة
@@ -122,11 +125,12 @@ jobs:
 
       - name: Reuse APKs (script-only)
         if: env.SCRIPT_ONLY == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          B="https://github.com/${{ github.repository }}/releases/latest/download"
           for f in emishelper.apk emishelper-arm64-v8a.apk emishelper-armeabi-v7a.apk \
                    moein.apk moein-arm64-v8a.apk moein-armeabi-v7a.apk; do
-            curl -fsSL "$B/$f" -o "out/$f" || rm -f "out/$f"
+            gh release download --repo "${{ github.repository }}" -p "$f" -D out || rm -f "out/$f"
           done
           test -f out/emishelper.apk
           test -f out/moein.apk
@@ -180,3 +184,25 @@ jobs:
             out/version.json
             out/version.moein.json
             out/emis-helper.user.js
+
+      # (v8.92) مستودع التحديثات العام (بلا كود): كل بناء يُنشر فيه «تجريبياً» يصل هاتف المالك وحده،
+      # ثم يصير للجميع حين يشغّل المالك «نشر التحديث للجميع» (promote.yml).
+      - name: Publish to updates repo (owner first)
+        if: env.HAS_UPDATES_TOKEN == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+        run: |
+          R=mchacoll/emishelper-updates
+          gh release create "$RELEASE_TAG" --repo "$R" --target main --prerelease \
+            --title "بوابة EMIS + مُعين EMIS $RELEASE_TAG" --notes-file out/notes.md \
+            out/*.apk out/version.json out/version.moein.json out/emis-helper.user.js \
+            || gh release upload "$RELEASE_TAG" --repo "$R" --clobber out/*.apk out/version.json out/version.moein.json out/emis-helper.user.js
+          B="https://github.com/$R/releases/download/$RELEASE_TAG/"
+          node -e '
+            const fs = require("fs"), [b, t] = process.argv.slice(1);
+            for (const [i, o] of [["version.json", "version.beta.json"], ["version.moein.json", "version.moein.beta.json"]]) {
+              const m = JSON.parse(fs.readFileSync("out/" + i, "utf8"));
+              fs.writeFileSync("out/" + o, JSON.stringify({ ...m, base: b, tag: t }, null, 2));
+            }' "$B" "$RELEASE_TAG"
+          gh release view channel --repo "$R" >/dev/null 2>&1 || gh release create channel --repo "$R" --target main --prerelease --title "قناة المالك" --notes "ملفات التحديث التجريبي لهاتف المالك"
+          gh release upload channel --repo "$R" --clobber out/version.beta.json out/version.moein.beta.json

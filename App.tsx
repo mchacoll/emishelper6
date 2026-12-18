@@ -489,7 +489,7 @@ function Main() {
   scriptRef.current = script;
   const lastCheck = useRef(0);
   const checkUpdates = async (manual: boolean): Promise<boolean> => {
-    const m = await fetchManifest();
+    const m = await fetchManifest(!!settingsRef.current.owner);
     if (!m) {
       if (manual) toast('تعذّر التحقق من التحديث (تحقق من الإنترنت)');
       return false;
@@ -3519,13 +3519,20 @@ function Main() {
         onNameMode={setNameMode}
         pendingUpdate={pendingUpdate ? pendingUpdate.version : ''}
         onOpenUpdate={() => pendingUpdate && setUpdate(pendingUpdate)}
+        owner={!!settings.owner}
+        onToggleOwner={() => {
+          const on = !settingsRef.current.owner;
+          saveSettings({ ...settingsRef.current, owner: on });
+          toast(on ? 'وضع المالك: تصلك التحديثات قبل الجميع' : 'أُلغي وضع المالك');
+          if (on) setTimeout(() => checkUpdatesRef.current(true), 300);
+        }}
         visible={showSettings}
         settings={settings}
         errors={errors}
         onClose={() => setShowSettings(false)}
         onSave={s => {
           // المظهر ووضع المالك يُحفظان فوراً عند تغييرهما، فلا تُرجعهما نسخة الإعدادات المفتوحة
-          saveSettings({ ...s, theme: settingsRef.current.theme, nameMode: settingsRef.current.nameMode });
+          saveSettings({ ...s, theme: settingsRef.current.theme, nameMode: settingsRef.current.nameMode, owner: settingsRef.current.owner });
           setShowSettings(false);
           toast('تم حفظ الإعدادات');
         }}
