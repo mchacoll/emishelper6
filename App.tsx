@@ -489,6 +489,8 @@ function Main() {
   scriptRef.current = script;
   const lastCheck = useRef(0);
   const checkUpdates = async (manual: boolean): Promise<boolean> => {
+    // (v8.93) «إغلاق التحديثات» على هاتف المستخدم: لا فحص ولا نافذة تحديث (المالك تصله دائماً)
+    if (settingsRef.current.updatesOff && !settingsRef.current.owner) return true;
     const m = await fetchManifest(!!settingsRef.current.owner);
     if (!m) {
       if (manual) toast('تعذّر التحقق من التحديث (تحقق من الإنترنت)');
@@ -3520,6 +3522,18 @@ function Main() {
         pendingUpdate={pendingUpdate ? pendingUpdate.version : ''}
         onOpenUpdate={() => pendingUpdate && setUpdate(pendingUpdate)}
         owner={!!settings.owner}
+        updatesOff={!!settings.updatesOff && !settings.owner}
+        onToggleUpdates={() => {
+          const off = !settingsRef.current.updatesOff;
+          saveSettings({ ...settingsRef.current, updatesOff: off });
+          if (off) {
+            setPendingUpdate(null);
+            toast('أُغلقت التحديثات على هذا الهاتف');
+          } else {
+            toast('فُعّلت التحديثات');
+            setTimeout(() => checkUpdatesRef.current(true), 300);
+          }
+        }}
         onToggleOwner={() => {
           const on = !settingsRef.current.owner;
           saveSettings({ ...settingsRef.current, owner: on });
@@ -3532,7 +3546,7 @@ function Main() {
         onClose={() => setShowSettings(false)}
         onSave={s => {
           // المظهر ووضع المالك يُحفظان فوراً عند تغييرهما، فلا تُرجعهما نسخة الإعدادات المفتوحة
-          saveSettings({ ...s, theme: settingsRef.current.theme, nameMode: settingsRef.current.nameMode, owner: settingsRef.current.owner });
+          saveSettings({ ...s, theme: settingsRef.current.theme, nameMode: settingsRef.current.nameMode, owner: settingsRef.current.owner, updatesOff: settingsRef.current.updatesOff });
           setShowSettings(false);
           toast('تم حفظ الإعدادات');
         }}

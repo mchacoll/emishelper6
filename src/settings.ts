@@ -25,6 +25,7 @@ export type Settings = {
   theme: 'auto' | 'light' | 'dark'; // (v8.24) المظهر: حسب الهاتف / نهاري / ليلي
   nameMode?: '3' | '4' | '4s'; // (v8.52) اسم الطالب في الاستمارات والكشوف: ثلاثي / رباعي / رباعي مع اللقب
   lock?: boolean; // (v8.72) قفل البصمة عند فتح التطبيق
+  updatesOff?: boolean; // (v8.93) «إغلاق التحديثات»: لا يصل المستخدمَ أي تحديث ويختفي زر التحقق (المالك تصله دائماً)
   owner?: boolean; // (v8.92) وضع المالك: تصل هاتفه التحديثات قبل الجميع (ضغطة مطوّلة على رقم الإصدار)
 };
 
@@ -49,6 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   phoneV1: true,
   owner: false,
+  updatesOff: false,
   theme: 'auto',
 };
 

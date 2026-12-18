@@ -36,6 +36,8 @@ export function SettingsScreen(props: {
   onForm6: () => void;
   opsCount: number;
   onCheckUpdate: () => void;
+  updatesOff?: boolean;
+  onToggleUpdates?: () => void;
   onShareApp: () => void;
   sharing: number | null; // تقدّم تنزيل ملف المشاركة
   theme: 'auto' | 'light' | 'dark';
@@ -229,7 +231,20 @@ export function SettingsScreen(props: {
                 <Button kind="gold" icon="earth" label="نشر التحديث للجميع" onPress={() => Linking.openURL(PROMOTE_URL).catch(() => {})} compact />
               </View>
             ) : null}
-            <Button kind="soft" icon="cloud-download-outline" label="التحقق من التحديث" onPress={props.onCheckUpdate} compact />
+            {!props.owner ? (
+              <Button
+                kind={props.updatesOff ? 'primary' : 'ghost'}
+                icon={props.updatesOff ? 'bell-ring-outline' : 'bell-off-outline'}
+                label={props.updatesOff ? 'تفعيل التحديثات' : 'إغلاق التحديثات'}
+                onPress={() => props.onToggleUpdates?.()}
+                compact
+              />
+            ) : null}
+            {props.updatesOff ? (
+              <T style={{ fontSize: 12, color: colors.muted }}>التحديثات مغلقة على هذا الهاتف، فلا يصلك أي تحديث حتى تفعّلها.</T>
+            ) : (
+              <Button kind="soft" icon="cloud-download-outline" label="التحقق من التحديث" onPress={props.onCheckUpdate} compact />
+            )}
             <Button kind="ghost" icon="star-four-points-outline" label="ما الجديد في التحديثات" onPress={() => setShowNews(true)} compact />
             <Button
               kind="ghost"
