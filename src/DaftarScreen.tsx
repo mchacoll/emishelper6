@@ -51,10 +51,10 @@ export const yearOf = (dob?: string) => (String(dob || '').match(/(19|20)\d{2}/)
 
 /* مساعدات تُحقن في صفحة الدفتر: البحث عن الحقل بعنوانه أو بالنص داخله، وتعيين القيمة كما يفعل المستخدم */
 const HELPERS = `
-var N=function(s){return String(s||'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/[ـ\u064B-\u0652]/g,'').replace(/\\s+/g,' ').trim();};
+var N=function(s){return String(s||'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/[ـ\u064B-\u0652\uE000-\uF8FF]/g,'').replace(/\\s+/g,' ').trim();};
 var post=function(o){try{window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({__daftar:1},o)))}catch(e){}};
 var setV=function(el,v){var p=el.tagName==='SELECT'?HTMLSelectElement.prototype:(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype);var d=Object.getOwnPropertyDescriptor(p,'value');d&&d.set?d.set.call(el,v):(el.value=v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
-var byLabel=function(lbl,tag){var w=N(lbl);var all=document.querySelectorAll('label,span,div,h5,h6,p,b,strong');for(var i=0;i<all.length;i++){var e=all[i];if(e.querySelector('select,input,textarea'))continue;if(N(e.textContent)!==w)continue;var p=e;for(var k=0;k<4&&p;k++){p=p.parentElement;if(!p)break;var f=p.querySelector(tag);if(f)return f;}}return null;};
+var byLabel=function(lbl,tag){var w=N(lbl);var all=document.querySelectorAll('label,span,div,h5,h6,p,b,strong');for(var i=0;i<all.length;i++){var e=all[i];if(e.querySelector('select,input,textarea,button'))continue;if(N(e.textContent)!==w)continue;var fs=document.querySelectorAll(tag);for(var j=0;j<fs.length;j++){if(e.compareDocumentPosition(fs[j])&4)return fs[j];}}return null;};
 var input=function(ph,lbl){return document.querySelector('input[placeholder="'+ph+'"]')||byLabel(lbl,'input');};
 var pick=function(sel,txt){if(!sel||!txt)return false;var w=N(txt);var o=[].slice.call(sel.options);var m=o.find(function(x){return N(x.text)===w;})||o.find(function(x){var t=N(x.text);return t&&(t.indexOf(w)===0||w.indexOf(t)===0);});if(!m)return false;setV(sel,m.value);return true;};
 `;
@@ -87,8 +87,10 @@ post({t:'fill',ok:true,miss:miss});
 }catch(e){post({t:'fill',ok:false,msg:String(e&&e.message||e)});}})(${JSON.stringify(d)});true;`;
 
 /* إبقاء الدخول: طلب خفيف بنفس الجلسة + حركة وهمية لمؤقت الخمول في الصفحة (إن وُجد). لا يُعاد تحميل الصفحة فلا يضيع ما كُتب */
-const KEEP_ALIVE_JS = `(function(){try{if(/login/i.test(location.pathname))return;
-fetch('/studentssch',{credentials:'include',cache:'no-store'}).catch(function(){});
+const KEEP_ALIVE_JS = `(function(){try{
+var post=function(o){try{window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({__daftar:1},o)))}catch(e){}};
+if(/login/i.test(location.pathname)){post({t:'alive',out:true});return;}
+fetch('/studentssch',{credentials:'include',cache:'no-store'}).then(function(r){post({t:'alive',out:!!(r.redirected&&/login/i.test(r.url))||r.status===401||r.status===419});}).catch(function(){post({t:'alive',net:true});});
 ['mousemove','keydown','touchstart'].forEach(function(t){try{document.dispatchEvent(new Event(t,{bubbles:true}))}catch(e){}});
 }catch(e){}})();true;`;
 
@@ -119,14 +121,12 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
   const [panel, setPanel] = useState(true);
   const [msg, setMsg] = useState('');
   const [alive, setAlive] = useState<number>(0);
+  const [out, setOut] = useState(false);
 
   useEffect(() => setGender(/بنات/.test(an(s.school)) ? 'أنثى' : 'ذكر'), [s.school]);
   useEffect(() => {
     if (!s.visible) return;
-    const iv = setInterval(() => {
-      web.current?.injectJavaScript(KEEP_ALIVE_JS);
-      setAlive(Date.now());
-    }, KEEP_ALIVE_MS);
+    const iv = setInterval(() => web.current?.injectJavaScript(KEEP_ALIVE_JS), KEEP_ALIVE_MS);
     return () => clearInterval(iv);
   }, [s.visible]);
 
@@ -149,13 +149,21 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
   }, [s.rows, grade, branch, gender, q]);
 
   const onMessage = (e: WebViewMessageEvent) => {
-    let m: { __daftar?: number; t?: string; ok?: boolean; msg?: string; miss?: string[] };
+    let m: { __daftar?: number; t?: string; ok?: boolean; msg?: string; miss?: string[]; out?: boolean; net?: boolean };
     try {
       m = JSON.parse(e.nativeEvent.data);
     } catch {
       return;
     }
     if (!m || !m.__daftar) return;
+    if (m.t === 'alive') {
+      if (m.out) setOut(true);
+      else if (!m.net) {
+        setOut(false);
+        setAlive(Date.now());
+      }
+      return;
+    }
     if (m.t === 'prep') setMsg(m.ok ? 'تم اختيار الجنس والفرع والضغط على «معلومات الطلبة»' : m.msg || 'تعذّر التجهيز');
     if (m.t === 'fill') setMsg(m.ok ? (m.miss?.length ? `عُبّئ — تحقّق من: ${m.miss.join('، ')}` : 'عُبّئ الطالب — راجع الحقول ثم اضغط «حفظ البيانات»') : m.msg || 'تعذّرت التعبئة');
   };
@@ -205,6 +213,10 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
             source={{ uri: DAFTAR_URL }}
             style={{ flex: 1 }}
             onMessage={onMessage}
+            onNavigationStateChange={n => {
+              if (/\/login/i.test(n.url || '')) setOut(true);
+              else if (/studentssch/i.test(n.url || '')) setOut(false);
+            }}
             javaScriptEnabled
             domStorageEnabled
             sharedCookiesEnabled
@@ -215,6 +227,14 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
             originWhitelist={['*']}
             mixedContentMode="compatibility"
           />
+          {out ? (
+            <View style={styles.out}>
+              <T bold style={{ color: '#fff', fontSize: 13, flex: 1 }}>
+                خرجت الجلسة من الدفتر — سجّل الدخول من جديد برمز المدرسة والرقم السري
+              </T>
+              <Button compact kind="gold" label="تسجيل الدخول" onPress={() => web.current?.injectJavaScript("location.href='/login';true;")} />
+            </View>
+          ) : null}
           {panel ? (
             <View style={styles.panel}>
               <View style={{ flexDirection: ROW, gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -288,7 +308,7 @@ export function DaftarScreen(props: { state: DaftarState; onClose: () => void; o
                 />
               )}
               <T style={{ fontSize: 10, color: colors.muted }}>
-                {list.length} طالب · الدخول يُحدَّث كل دقيقة ما دامت الصفحة مفتوحة{alive ? ` (آخر تحديث ${new Date(alive).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' })})` : ''} · الحفظ في الدفتر بيدك
+                {list.length} طالب · الجلسة تُحدَّث كل دقيقة ما دام الدفتر مفتوحاً{alive ? ` (آخر تحديث ${new Date(alive).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' })})` : ''} · الحفظ في الدفتر بيدك
               </T>
             </View>
           ) : null}
@@ -326,6 +346,7 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg },
   chipOn: { backgroundColor: colors.navy, borderColor: colors.navy },
   search: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6, color: colors.text, textAlign: 'right', fontSize: 13 },
+  out: { flexDirection: ROW, alignItems: 'center', gap: 8, backgroundColor: colors.red, padding: 10 },
   reason: { width: 74, paddingHorizontal: 4, paddingVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: colors.border, alignItems: 'center' },
   reasonOn: { backgroundColor: colors.red, borderColor: colors.red },
   dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', padding: 24 },
